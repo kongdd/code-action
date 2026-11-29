@@ -335,6 +335,14 @@ fn cut_file(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn clipboard_cut_path() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    { actions::clipboard_cut_path() }
+    #[cfg(not(target_os = "macos"))]
+    { None }
+}
+
+#[tauri::command]
 fn hide_window(window: tauri::WebviewWindow) -> Result<(), String> {
     window.hide().map_err(|e| e.to_string())
 }
@@ -348,7 +356,7 @@ fn main() {
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
-            load_store, save_settings, save_preferences, save_shortcuts, search, open_item, copy_text, copy_file, cut_file, remove_history,
+            load_store, save_settings, save_preferences, save_shortcuts, search, open_item, copy_text, copy_file, cut_file, clipboard_cut_path, remove_history,
             hide_window, update_fs_database,
         ])
         .setup(|app| {

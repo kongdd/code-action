@@ -87,15 +87,27 @@ let saveQueue = Promise.resolve();
 let opening = false;
 let recording: { id: string; element: HTMLElement } | null = null;
 let autoCopyNext = false;
+let cutPath: string | null = null;
+let cutSync = 0;
 let saveTimer: ReturnType<typeof setTimeout>;
 let noticeTimer: ReturnType<typeof setTimeout>;
 
-function report(error: unknown) {
-  notice.textContent = String(error);
+function report(message: unknown, success = false) {
+  notice.textContent = String(message);
+  notice.dataset.kind = success ? "success" : "error";
   notice.hidden = false;
-  // 错误提示自动退场，避免一条旧错误长期占据顶部。
+  // 提示自动退场，避免长期占据顶部。
   clearTimeout(noticeTimer);
-  noticeTimer = setTimeout(() => { notice.hidden = true; }, 8000);
+  noticeTimer = setTimeout(() => { notice.hidden = true; }, success ? 3000 : 8000);
+}
+
+async function syncCutPath() {
+  if (!IS_MAC) return;
+  const request = ++cutSync;
+  const path = await invoke<string | null>("clipboard_cut_path");
+  if (request !== cutSync || path === cutPath) return;
+  cutPath = path;
+  if (store) render();
 }
 
 function persist(): Promise<void> {
@@ -201,6 +213,7 @@ function render() {
     const row = document.createElement("li");
     row.id = `result-${index}`;
     row.role = "option";
+    row.classList.toggle("cut", !item.remote && item.path === cutPath);
     const icon = document.createElement("img");
     icon.src = iconFor(item);
     icon.alt = "";
@@ -332,13 +345,20 @@ function context(event: MouseEvent, item: Item) {
   );
   actions.push([store.preferences.favorites.includes(item.path) ? "取消置顶" : "置顶", () => void pin(item)]);
   if (!item.remote) {
-    const copyFile = () => { void invoke("copy_file", { path: item.path }).catch(report); };
+    const copyFile = () => { void invoke("copy_file", { path: item.path }).then(syncCutPath).catch(report); };
     actions.push(["复制文件", copyFile]);
-    if (IS_MAC) actions.push(["剪切文件（Finder 中按 ⌥⌘V）", () => { void invoke("cut_file", { path: item.path }).catch(report); }]);
+    if (IS_MAC) actions.push(["剪切文件（Finder 中按 ⌥⌘V）", () => {
+      void invoke("cut_file", { path: item.path })
+        .then(async () => {
+          await syncCutPath();
+          report("已剪切 · Finder ⌥⌘V · Explorer P / ⌘V", true);
+        })
+        .catch(report);
+    }]);
   }
   actions.push(
-    ["复制路径", () => { void invoke("copy_text", { text: item.path }).catch(report); }],
-    ["复制 Linux 路径", () => { void invoke("copy_text", { text: item.path.replaceAll("\\", "/") }).catch(report); }],
+    ["复制路径", () => { void invoke("copy_text", { text: item.path }).then(syncCutPath).catch(report); }],
+    ["复制 Linux 路径", () => { void invoke("copy_text", { text: item.path.replaceAll("\\", "/") }).then(syncCutPath).catch(report); }],
   );
   if (mode !== "fs" && item.vscode_history) actions.push(["从 VSCode 历史记录移除", () => void removeHistory(item)]);
   for (const [label, action] of actions) {
@@ -658,8 +678,11 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
+window.addEventListener("focus", () => { void syncCutPath().catch(report); });
+
 async function init() {
   store = await invoke<Store>("load_store");
+  await syncCutPath();
   await listen<{ mode: string; autoCopy: boolean }>("shortcut-triggered", (event) => {
     const next = event.payload.mode as Mode;
     if (!settingsPanel.hidden) settings(false);
@@ -671,6 +694,7 @@ async function init() {
   await listen<string>("clipboard-error", (event) => report(event.payload));
   await listen("open-settings", () => settings(true));
   await listen("launcher-show", () => {
+    void syncCutPath().catch(report);
     if (settingsPanel.hidden) {
       query.focus();
       query.select();

@@ -268,6 +268,26 @@ fn write_file_to_pasteboard(
 }
 
 #[cfg(target_os = "macos")]
+pub fn clipboard_cut_path() -> Option<String> {
+    read_cut_path(&objc2_app_kit::NSPasteboard::generalPasteboard())
+}
+
+#[cfg(target_os = "macos")]
+fn read_cut_path(board: &objc2_app_kit::NSPasteboard) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    use objc2_foundation::NSString;
+
+    let revision = board.changeCount();
+    let data = board.stringForType(&NSString::from_str("com.code-action.cut-file"))?;
+    let (path, (identity, created)): (String, ((u64, u64), Option<std::time::SystemTime>)) =
+        serde_json::from_str(&data.to_string()).ok()?;
+    let metadata = std::fs::symlink_metadata(&path).ok()?;
+    (identity == (metadata.dev(), metadata.ino())
+        && created == metadata.created().ok()
+        && board.changeCount() == revision).then_some(path)
+}
+
+#[cfg(target_os = "macos")]
 const CLIPBOARD: &[&str] = &["pbcopy"];
 #[cfg(target_os = "windows")]
 const CLIPBOARD: &[&str] = &["clip"];

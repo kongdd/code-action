@@ -24,6 +24,7 @@ fn native_file_clipboard_preserves_files_and_folders() {
             assert_eq!(actual, path);
             assert_eq!(identity, (metadata.dev(), metadata.ino()));
             assert_eq!(created, metadata.created().ok());
+            assert_eq!(read_cut_path(&board).as_deref(), path.to_str());
             let value = item.stringForType(unsafe { NSPasteboardTypeFileURL }).unwrap();
             let url = url::Url::parse(&value.to_string()).unwrap();
             assert_eq!(url.to_file_path().unwrap(), path);
@@ -33,6 +34,10 @@ fn native_file_clipboard_preserves_files_and_folders() {
         }
         write_file_to_pasteboard(&board, &file, false).unwrap();
         assert!(board.stringForType(&NSString::from_str("com.code-action.cut-file")).is_none());
+        assert!(read_cut_path(&board).is_none());
+        write_file_to_pasteboard(&board, &file, true).unwrap();
+        std::fs::rename(&file, dir.path().join("moved")).unwrap();
+        assert!(read_cut_path(&board).is_none());
         board.clearContents();
     });
 }
