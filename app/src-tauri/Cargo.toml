@@ -9,7 +9,8 @@ autotests = false
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon"] }
+# Keep the minor release aligned with @tauri-apps/api in app/package-lock.json.
+tauri = { version = "~2.13.0", features = ["tray-icon"] }
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-single-instance = "2"
 code-action-core = { path = "../../crates/core" }
@@ -22,4 +23,4 @@ tokio = { workspace = true, features = ["io-util"] }
 objc2 = "0.6"
 
 [dev-dependencies]
-tauri = { version = "2", features = ["test"] }
+tauri = { version = "~2.13.0", features = ["test"] }
