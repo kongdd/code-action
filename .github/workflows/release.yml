@@ -50,7 +50,7 @@ jobs:
         shell: bash
         working-directory: app
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           ref: ${{ env.REF }}
 
@@ -62,7 +62,7 @@ jobs:
             build-essential pkg-config libssl-dev libwebkit2gtk-4.1-dev \
             libayatana-appindicator3-dev librsvg2-dev libxdo-dev patchelf
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: "22"
           cache: npm
@@ -113,7 +113,7 @@ jobs:
           [ -n "$(ls -A dist-release)" ] || { echo "未找到构建产物"; exit 1; }
           ls -l dist-release
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: code-action-${{ matrix.artifact }}
           path: app/dist-release
@@ -125,9 +125,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       # gh 需要 git 仓库才能确定目标仓库并补建标签。
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           pattern: code-action-*
           merge-multiple: true
