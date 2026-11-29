@@ -88,6 +88,7 @@ let opening = false;
 let recording: { id: string; element: HTMLElement } | null = null;
 let autoCopyNext = false;
 let cutPath: string | null = null;
+let selectionLock = 0;
 let cutSync = 0;
 let saveTimer: ReturnType<typeof setTimeout>;
 let noticeTimer: ReturnType<typeof setTimeout>;
@@ -229,7 +230,12 @@ function render() {
     const shortcut = document.createElement("span");
     shortcut.className = "shortcut";
     row.append(shortcut);
-    row.addEventListener("mousemove", () => { selected = index; active(); });
+    // 菜单展开在列表下方，关闭后鼠标悬停位置仍在列表内；此时不得改动选中行。
+    row.addEventListener("mousemove", () => {
+      if (!menu.hidden || performance.now() < selectionLock) return;
+      selected = index;
+      active();
+    });
     row.addEventListener("click", () => void open(item));
     row.addEventListener("contextmenu", (event) => context(event, item));
     results.append(row);
@@ -352,6 +358,7 @@ function context(event: MouseEvent, item: Item) {
       void invoke("cut_file", { path: item.path })
         .then(async () => {
           await syncCutPath();
+          selectionLock = performance.now() + 400;
           selected = previous;
           active();
           report("已剪切 · Finder ⌥⌘V · Explorer P / ⌘V", true);
@@ -369,7 +376,12 @@ function context(event: MouseEvent, item: Item) {
     button.type = "button";
     button.role = "menuitem";
     button.textContent = label;
-    button.addEventListener("click", () => { menu.hidden = true; action(); });
+    button.addEventListener("click", () => {
+      menu.hidden = true;
+      // 菜单收起后鼠标仍停在原处，短暂锁定选中行，避免误选下方条目。
+      selectionLock = performance.now() + 400;
+      action();
+    });
     menu.append(button);
   }
   menu.hidden = false;
