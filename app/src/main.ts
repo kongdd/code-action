@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { createMenuHoverGuard } from "./menu-hover";
 import fileIcon from "../icon/file.svg?url";
 import folderIcon from "../icon/folder.svg?url";
 import remoteIcon from "../icon/remote.svg?url";
@@ -73,6 +74,16 @@ if (IS_MAC) {
 }
 
 const menu = element("#context-menu");
+const menuHover = createMenuHoverGuard();
+document.addEventListener("mousemove", (event) => menuHover.track(event), true);
+document.addEventListener("mousedown", (event) => menuHover.track(event), true);
+
+function closeMenu() {
+  if (menu.hidden) return;
+  menuHover.close();
+  menu.hidden = true;
+}
+
 const modeToggle = element<HTMLButtonElement>("#mode-toggle");
 const modeMenu = element<HTMLUListElement>("#mode-menu");
 const shortcutRows = element("#shortcut-rows");
@@ -88,7 +99,6 @@ let opening = false;
 let recording: { id: string; element: HTMLElement } | null = null;
 let autoCopyNext = false;
 let cutPath: string | null = null;
-let selectionLock = 0;
 let cutSync = 0;
 let saveTimer: ReturnType<typeof setTimeout>;
 let noticeTimer: ReturnType<typeof setTimeout>;
@@ -108,7 +118,9 @@ async function syncCutPath() {
   const path = await invoke<string | null>("clipboard_cut_path");
   if (request !== cutSync || path === cutPath) return;
   cutPath = path;
-  if (store) render();
+  items.forEach((item, index) => {
+    results.children[index]?.classList.toggle("cut", !item.remote && item.path === cutPath);
+  });
 }
 
 function persist(): Promise<void> {
@@ -230,9 +242,9 @@ function render() {
     const shortcut = document.createElement("span");
     shortcut.className = "shortcut";
     row.append(shortcut);
-    // 菜单展开在列表下方，关闭后鼠标悬停位置仍在列表内；此时不得改动选中行。
+    // 菜单收起后，鼠标实际移动前不改变选中行。
     row.addEventListener("mousemove", () => {
-      if (!menu.hidden || performance.now() < selectionLock) return;
+      if (!menu.hidden || menuHover.blocked) return;
       selected = index;
       active();
     });
@@ -248,7 +260,7 @@ function schedule(delay = 180) {
   const request = ++epoch;
   items = [];
   selected = 0;
-  menu.hidden = true;
+  closeMenu();
   render();
   empty.hidden = true;
   notice.hidden = true;
@@ -320,7 +332,7 @@ async function removeHistory(item: Item) {
 async function open(item: Item | undefined, action: Action = "default") {
   if (!item || opening) return;
   opening = true;
-  menu.hidden = true;
+  closeMenu();
   try {
     // 快捷键勾选“自动复制”时，打开前先复制路径。
     if (autoCopyNext) {
@@ -336,8 +348,7 @@ async function open(item: Item | undefined, action: Action = "default") {
 
 function context(event: MouseEvent, item: Item) {
   event.preventDefault();
-  // 右键同时选中该行，操作对象与高亮保持一致；剪切后恢复原选中行。
-  const previous = selected;
+  // 右键同时选中该行，操作对象与高亮保持一致。
   selected = items.indexOf(item);
   active();
   menu.replaceChildren();
@@ -358,9 +369,6 @@ function context(event: MouseEvent, item: Item) {
       void invoke("cut_file", { path: item.path })
         .then(async () => {
           await syncCutPath();
-          selectionLock = performance.now() + 400;
-          selected = previous;
-          active();
           report("已剪切 · Finder ⌥⌘V · Explorer P / ⌘V", true);
         })
         .catch(report);
@@ -376,12 +384,7 @@ function context(event: MouseEvent, item: Item) {
     button.type = "button";
     button.role = "menuitem";
     button.textContent = label;
-    button.addEventListener("click", () => {
-      menu.hidden = true;
-      // 菜单收起后鼠标仍停在原处，短暂锁定选中行，避免误选下方条目。
-      selectionLock = performance.now() + 400;
-      action();
-    });
+    button.addEventListener("click", () => { closeMenu(); action(); });
     menu.append(button);
   }
   menu.hidden = false;
@@ -524,7 +527,7 @@ async function saveShortcuts() {
 function settings(visible: boolean) {
   settingsPanel.hidden = !visible;
   panel.hidden = visible;
-  menu.hidden = true;
+  closeMenu();
   toggleModes(false);
   clearTimeout(timer);
   ++epoch;
@@ -631,7 +634,7 @@ generalForm.addEventListener("submit", async (event) => {
 });
 
 document.addEventListener("click", (event) => {
-  if (!menu.contains(event.target as Node)) menu.hidden = true;
+  if (!menu.contains(event.target as Node)) closeMenu();
   if (!modeMenu.contains(event.target as Node)) toggleModes(false);
 });
 document.addEventListener("keydown", (event) => {
@@ -657,7 +660,7 @@ document.addEventListener("keydown", (event) => {
   }
   if (event.key === "Escape") {
     event.preventDefault();
-    if (!menu.hidden) { menu.hidden = true; query.focus(); }
+    if (!menu.hidden) { closeMenu(); query.focus(); }
     else if (!modeMenu.hidden) { toggleModes(false); query.focus(); }
     else if (settingsPanel.hidden) dismiss();
     else settings(false);

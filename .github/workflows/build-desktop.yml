@@ -62,7 +62,7 @@ jobs:
         run: npm ci
 
       - name: Test workspace
-        run: cargo test --workspace
+        run: npm test
 
       - name: Build CLI
         run: cargo build -p code-action-cli --release

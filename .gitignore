@@ -29,5 +29,7 @@ images/*
 !/crates/cli/tests/**
 !/app/src-tauri/tests/
 !/app/src-tauri/tests/**
+!/app/tests/
+!/app/tests/**
 
 target

@@ -134,7 +134,6 @@ header {
   border-radius: 8px;
   cursor: pointer;
 }
-#results li:hover { background: var(--hover); }
 #results li[aria-selected="true"] { background: var(--selected); }
 #results li.cut::before {
   content: "";
