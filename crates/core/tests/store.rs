@@ -17,6 +17,23 @@ fn directory_opener_defaults_and_round_trips() {
 }
 
 #[test]
+fn nas_settings_default_and_round_trip() {
+    let legacy: Settings = serde_json::from_str("{}").unwrap();
+    assert_eq!(legacy.nas_host, "nas");
+    assert_eq!(legacy.nas_database_dir, "/mnt/x/config/fs");
+    assert_eq!(legacy.fs_search_config, "/mnt/z/GitHub/kongdd/fs/config/seach_fast.toml");
+
+    let mut chosen = legacy;
+    chosen.nas_host = "user@server".into();
+    chosen.nas_database_dir = "/tmp/数据库 文件".into();
+    chosen.fs_search_config = "/tmp/search.toml".into();
+    let loaded: Settings = serde_json::from_str(&serde_json::to_string(&chosen).unwrap()).unwrap();
+    assert_eq!(loaded.nas_host, chosen.nas_host);
+    assert_eq!(loaded.nas_database_dir, chosen.nas_database_dir);
+    assert_eq!(loaded.fs_search_config, chosen.fs_search_config);
+}
+
+#[test]
 fn legacy_shortcuts_remain_enabled() {
     let shortcut: Shortcut = serde_json::from_value(serde_json::json!({
         "accelerator": "Command+Control+E", "action": "fs", "autoCopy": false,

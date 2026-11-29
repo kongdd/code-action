@@ -19,6 +19,9 @@ interface Settings {
   database: string;
   mergeHistory: boolean;
   fsBinary: string;
+  nasHost: string;
+  nasDatabaseDir: string;
+  fsSearchConfig: string;
   code: string;
   zed: string;
   terminal: string;
@@ -494,6 +497,7 @@ function settings(visible: boolean) {
     for (const [name, value] of Object.entries(store.settings)) {
       if (name === "shortcuts" || name === "aliases") continue;
       const field = generalForm.elements.namedItem(name) as HTMLInputElement | HTMLSelectElement;
+      if (!field) continue;
       if (field instanceof HTMLInputElement && field.type === "checkbox") {
         field.checked = Boolean(value);
       } else {
@@ -550,6 +554,9 @@ let fsUpdating = false;
 for (const button of fsUpdateButtons) {
   button.addEventListener("click", async () => {
     if (fsUpdating) return;
+    if (button.dataset.fsTarget === "nas" && !window.confirm(
+      `将使用 ${store.settings.nasDatabaseDir} 中的数据库覆盖本地 ~/.config/fs/ 中的同名文件，并将搜索配置改为 ${store.settings.fsSearchConfig}。是否继续？`,
+    )) return;
     fsUpdating = true;
     fsUpdateButtons.forEach((item) => { item.disabled = true; });
     fsUpdateOutput.textContent = "";

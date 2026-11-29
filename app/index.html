@@ -71,6 +71,7 @@
             <button type="button" data-fs-target="local">更新本地索引</button>
             <button type="button" data-fs-target="nas">更新 NAS 索引</button>
           </div>
+          <p class="hint">NAS 更新使用基础设置中已保存的配置。</p>
           <p id="fs-update-status" role="status">选择更新目标。</p>
           <pre id="fs-update-output" aria-label="更新输出" tabindex="0"></pre>
         </div>
@@ -79,6 +80,9 @@
           <label>合并项目历史<input name="mergeHistory" type="checkbox" /></label>
           <label>VSCode 数据库<input name="database" placeholder="留空自动检测，支持 shared storage" /></label>
           <label>fs 可执行文件<input name="fsBinary" required /></label>
+          <label>NAS SSH 主机<input name="nasHost" required /></label>
+          <label>NAS 数据库源目录<input name="nasDatabaseDir" required /></label>
+          <label>快速搜索配置文件<input name="fsSearchConfig" required /></label>
           <label>VSCode 可执行文件<input name="code" required /></label>
           <label>Zed 可执行文件<input name="zed" required /></label>
           <label>打开目录<select name="directoryOpener">

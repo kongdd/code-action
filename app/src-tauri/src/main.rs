@@ -6,7 +6,7 @@ use code_action_core::{
     store::{config_path, Preferences, Settings, Shortcut, Storage, Store},
 };
 use serde::Serialize;
-use std::sync::Mutex;
+use std::{fs, io, path::Path, sync::Mutex};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
@@ -152,6 +152,7 @@ fn save_settings(settings: Settings, state: State<'_, AppState>) -> Result<(), S
         .iter().any(|value| value.trim().is_empty()) {
         return Err("可执行文件不能为空".into());
     }
+    validate_nas_settings(&settings)?;
     let mut storage = state.lock().map_err(|e| e.to_string())?;
     let data = Store { settings, ..storage.data.clone() };
     storage.save(data)
@@ -223,25 +224,43 @@ async fn stream_fs_output(mut stream: impl AsyncRead + Unpin, app: tauri::AppHan
     }
 }
 
-#[tauri::command]
-async fn update_fs_database(target: String, app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let binary = state.lock().map_err(|e| e.to_string())?.data.settings.fs_binary.clone();
-    let mut command = match target.as_str() {
-        "local" => {
-            let mut command = actions::command(&binary);
-            command.args(["updatedb", "update"]);
-            command
+fn validate_nas_settings(settings: &Settings) -> Result<(), String> {
+    let host = &settings.nas_host;
+    if host.is_empty() || host.starts_with('-') || host.chars().any(char::is_whitespace)
+        || settings.nas_database_dir.trim().is_empty() || settings.fs_search_config.trim().is_empty() {
+        return Err("NAS 主机、数据库源目录和搜索配置须有效且不能为空".into());
+    }
+    Ok(())
+}
+
+fn copy_fs_databases(source: &Path, destination: &Path) -> io::Result<()> {
+    fs::create_dir_all(destination)?;
+    let mut staged = Vec::new();
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("db") {
+            continue;
         }
-        "nas" => {
-            let mut command = actions::command("ssh");
-            command.args([
-                "-o", "BatchMode=yes", "nas",
-                "PATH=\"$HOME/.cargo/bin:$HOME/.local/bin:$PATH\" fs updatedb update",
-            ]);
-            command
+        if !path.is_file() {
+            return Err(io::Error::other(format!("不是数据库文件：{}", path.display())));
         }
-        _ => return Err(format!("无效的更新目标：{target}")),
-    };
+        let mut file = tempfile::NamedTempFile::new_in(destination)?;
+        io::copy(&mut fs::File::open(&path)?, file.as_file_mut())?;
+        file.as_file().sync_all()?;
+        staged.push((file, destination.join(entry.file_name())));
+    }
+    if staged.is_empty() {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "未找到 .db 文件"));
+    }
+    // 同目录替换，避免搜索进程读到只复制了一半的数据库。
+    for (file, target) in staged {
+        file.persist(target).map_err(|error| error.error)?;
+    }
+    Ok(())
+}
+
+async fn run_fs_update(command: &mut tokio::process::Command, app: &tauri::AppHandle) -> Result<(), String> {
     let mut child = command.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped())
         .kill_on_drop(true).spawn().map_err(|e| format!("无法启动数据库更新：{e}"))?;
@@ -250,10 +269,34 @@ async fn update_fs_database(target: String, app: tauri::AppHandle, state: State<
     let (status, (), ()) = tokio::try_join!(
         async { child.wait().await.map_err(|e| e.to_string()) },
         stream_fs_output(stdout, app.clone()),
-        stream_fs_output(stderr, app),
+        stream_fs_output(stderr, app.clone()),
     )?;
     if !status.success() { return Err(format!("数据库更新失败：{status}")); }
     Ok(())
+}
+
+#[tauri::command]
+async fn update_fs_database(target: String, app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let settings = state.lock().map_err(|e| e.to_string())?.data.settings.clone();
+    let mut fs = actions::command(&settings.fs_binary);
+    match target.as_str() {
+        "local" => run_fs_update(fs.args(["updatedb", "update"]), &app).await,
+        "nas" => {
+            validate_nas_settings(&settings)?;
+            let destination = app.path().home_dir().map_err(|e| e.to_string())?.join(".config/fs");
+            let mut ssh = actions::command("ssh");
+            run_fs_update(ssh.args([
+                "-o", "BatchMode=yes", &settings.nas_host,
+                "PATH=\"$HOME/.cargo/bin:$HOME/.local/bin:$PATH\" fs updatedb update",
+            ]), &app).await?;
+            let source = settings.nas_database_dir;
+            tauri::async_runtime::spawn_blocking(move || copy_fs_databases(Path::new(&source), &destination))
+                .await.map_err(|e| e.to_string())?
+                .map_err(|e| format!("同步 NAS 数据库失败：{e}"))?;
+            run_fs_update(fs.args(["config", "set", "locate", &settings.fs_search_config]), &app).await
+        }
+        _ => Err(format!("无效的更新目标：{target}")),
+    }
 }
 
 #[tauri::command]
