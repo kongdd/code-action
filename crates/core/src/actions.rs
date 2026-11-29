@@ -189,13 +189,25 @@ pub fn copy(text: &str) -> Result<(), String> {
 
 /// 将本地文件或目录以文件格式放入剪贴板，而非复制路径文本。
 pub fn copy_file(path: &str) -> Result<(), String> {
+    file_to_clipboard(path, false)
+}
+
+pub fn cut_file(path: &str) -> Result<(), String> {
+    file_to_clipboard(path, true)
+}
+
+fn file_to_clipboard(path: &str, cut: bool) -> Result<(), String> {
     let path = Path::new(path);
     if !path.is_absolute() || !path.exists() {
         return Err("目标路径不存在或不是绝对路径".into());
     }
     #[cfg(target_os = "macos")]
     {
-        return write_file_to_pasteboard(&objc2_app_kit::NSPasteboard::generalPasteboard(), path);
+        return write_file_to_pasteboard(&objc2_app_kit::NSPasteboard::generalPasteboard(), path, cut);
+    }
+    #[cfg(not(target_os = "macos"))]
+    if cut {
+        return Err("剪切文件仅支持 macOS".into());
     }
     #[cfg(target_os = "windows")]
     let output = std::process::Command::new("powershell.exe")
@@ -223,20 +235,36 @@ pub fn copy_file(path: &str) -> Result<(), String> {
 }
 
 #[cfg(target_os = "macos")]
-fn write_file_to_pasteboard(board: &objc2_app_kit::NSPasteboard, path: &Path) -> Result<(), String> {
+fn write_file_to_pasteboard(
+    board: &objc2_app_kit::NSPasteboard,
+    path: &Path,
+    cut: bool,
+) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+
     use objc2::runtime::ProtocolObject;
-    use objc2_app_kit::NSPasteboardWriting;
+    use objc2_app_kit::{NSPasteboardItem, NSPasteboardTypeFileURL, NSPasteboardWriting};
     use objc2_foundation::{NSArray, NSString, NSURL};
 
     // 直接写入 AppKit 文件剪贴板，不依赖外部脚本进程。
+    let error = "无法写入系统文件剪贴板";
     let file = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
-    let file: &ProtocolObject<dyn NSPasteboardWriting> = ProtocolObject::from_ref(&*file);
-    board.clearContents();
-    if board.writeObjects(&NSArray::from_slice(&[file])) {
-        Ok(())
-    } else {
-        Err("复制文件失败：无法写入系统剪贴板".into())
+    let item = NSPasteboardItem::new();
+    let url = file.absoluteString().ok_or(error)?;
+    if !item.setString_forType(&url, unsafe { NSPasteboardTypeFileURL }) {
+        return Err(error.into());
     }
+    if cut {
+        let metadata = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+        let identity = ((metadata.dev(), metadata.ino()), metadata.created().ok());
+        let data = serde_json::to_string(&(path, identity)).map_err(|e| e.to_string())?;
+        if !item.setString_forType(&NSString::from_str(&data), &NSString::from_str("com.code-action.cut-file")) {
+            return Err(error.into());
+        }
+    }
+    let item: &ProtocolObject<dyn NSPasteboardWriting> = ProtocolObject::from_ref(&*item);
+    board.clearContents();
+    board.writeObjects(&NSArray::from_slice(&[item])).then_some(()).ok_or_else(|| error.into())
 }
 
 #[cfg(target_os = "macos")]

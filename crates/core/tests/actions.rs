@@ -3,6 +3,8 @@ use super::*;
 #[cfg(target_os = "macos")]
 #[test]
 fn native_file_clipboard_preserves_files_and_folders() {
+    use std::{os::unix::fs::MetadataExt, path::PathBuf, time::SystemTime};
+
     use objc2_app_kit::{NSPasteboard, NSPasteboardTypeFileURL};
     use objc2_foundation::NSString;
 
@@ -12,14 +14,25 @@ fn native_file_clipboard_preserves_files_and_folders() {
         std::fs::write(&file, "clipboard test").unwrap();
         let board = NSPasteboard::pasteboardWithUniqueName();
         for path in [file.as_path(), dir.path()] {
-            write_file_to_pasteboard(&board, path).unwrap();
-            let value = board.stringForType(unsafe { NSPasteboardTypeFileURL }).unwrap();
+            write_file_to_pasteboard(&board, path, true).unwrap();
+            let items = board.pasteboardItems().unwrap().to_vec();
+            let [item] = items.as_slice() else { panic!("expected one pasteboard item") };
+            let data = item.stringForType(&NSString::from_str("com.code-action.cut-file")).unwrap();
+            let (actual, (identity, created)): (PathBuf, ((u64, u64), Option<SystemTime>)) =
+                serde_json::from_str(&data.to_string()).unwrap();
+            let metadata = std::fs::symlink_metadata(path).unwrap();
+            assert_eq!(actual, path);
+            assert_eq!(identity, (metadata.dev(), metadata.ino()));
+            assert_eq!(created, metadata.created().ok());
+            let value = item.stringForType(unsafe { NSPasteboardTypeFileURL }).unwrap();
             let url = url::Url::parse(&value.to_string()).unwrap();
             assert_eq!(url.to_file_path().unwrap(), path);
             assert!(board
                 .propertyListForType(&NSString::from_str("NSFilenamesPboardType"))
                 .is_some());
         }
+        write_file_to_pasteboard(&board, &file, false).unwrap();
+        assert!(board.stringForType(&NSString::from_str("com.code-action.cut-file")).is_none());
         board.clearContents();
     });
 }
