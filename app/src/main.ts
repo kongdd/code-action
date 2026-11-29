@@ -330,7 +330,8 @@ async function open(item: Item | undefined, action: Action = "default") {
 
 function context(event: MouseEvent, item: Item) {
   event.preventDefault();
-  // 右键同时选中该行，操作对象与高亮保持一致。
+  // 右键同时选中该行，操作对象与高亮保持一致；剪切后恢复原选中行。
+  const previous = selected;
   selected = items.indexOf(item);
   active();
   menu.replaceChildren();
@@ -351,6 +352,8 @@ function context(event: MouseEvent, item: Item) {
       void invoke("cut_file", { path: item.path })
         .then(async () => {
           await syncCutPath();
+          selected = previous;
+          active();
           report("已剪切 · Finder ⌥⌘V · Explorer P / ⌘V", true);
         })
         .catch(report);
