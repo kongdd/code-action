@@ -138,7 +138,7 @@ async fn open_directory(_settings: &Settings, path: &str) -> Result<(), String> 
         let (name, bundle) = match _settings.directory_opener {
             DirectoryOpener::System => ("Finder", None),
             DirectoryOpener::DirDeck => ("DirDeck", Some("/Applications/DirDeck.app")),
-            DirectoryOpener::Explorer => ("Explorer.rs.app", Some("/Applications/Explorer.rs.app")),
+            DirectoryOpener::Explorer => ("Explorer.app", Some("/Applications/Explorer.app")),
         };
         // Prefer the bundle path, even without Launch Services registration.
         let app = bundle.filter(|path| Path::new(path).is_dir()).unwrap_or(name);
