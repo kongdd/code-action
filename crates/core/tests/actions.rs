@@ -48,6 +48,27 @@ fn native_file_clipboard_preserves_files_and_folders() {
 }
 
 #[test]
+fn clipboard_path_requires_existing_absolute_local_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_str().unwrap();
+    assert_eq!(clipboard_path(&format!("  {path}\n")).unwrap(), path);
+    assert!(clipboard_path("").is_err());
+    assert!(clipboard_path("relative/path").is_err());
+    assert!(clipboard_path("ssh://host/path").is_err());
+    assert!(clipboard_path(dir.path().join("missing").to_str().unwrap()).is_err());
+}
+
+#[test]
+fn default_action_prefers_remote_address_over_search_mode() {
+    use Action::{Default, Vscode, Zed};
+    assert!(matches!(resolve_action(Default, Mode::Vscode, "ssh://host/project"), Zed));
+    assert!(matches!(resolve_action(Default, Mode::Zed, "vscode-remote://host/project"), Vscode));
+    assert!(matches!(resolve_action(Default, Mode::Zed, "/project"), Zed));
+    assert!(matches!(resolve_action(Default, Mode::Fs, "/project"), Default));
+    assert!(matches!(resolve_action(Vscode, Mode::Zed, "/project"), Vscode));
+}
+
+#[test]
 fn query_flags_precede_expression_and_preserve_quotes() {
     assert_eq!(locate_args(r#"soil -i path:"A B" rain"#),
         ["locate", "--json", "-n", "200", "-i", "--", r#"soil path:"A B" rain"#]);

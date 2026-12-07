@@ -1,6 +1,7 @@
 //! 桌面版与命令行版共用的核心逻辑：历史记录读取、文件检索与打开动作。
 
 pub mod actions;
+pub mod fs_update;
 pub mod history;
 pub mod store;
 pub mod zed_history;

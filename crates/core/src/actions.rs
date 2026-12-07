@@ -347,6 +347,50 @@ fn zed_ssh_target(target: &str) -> Result<String, String> {
     Ok(uri)
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn clipboard_path(text: &str) -> Result<&str, String> {
+    let path = text.trim();
+    if !Path::new(path).is_absolute() || !Path::new(path).exists() {
+        return Err("剪贴板不是有效的本地绝对路径".into());
+    }
+    Ok(path)
+}
+
+#[cfg(target_os = "macos")]
+pub async fn read_clipboard_path() -> Result<String, String> {
+    let output = command("/usr/bin/pbpaste").output().await.map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err("读取剪贴板失败".into());
+    }
+    let text = String::from_utf8(output.stdout).map_err(|_| "剪贴板不是有效文本")?;
+    clipboard_path(&text).map(str::to_owned)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub async fn read_clipboard_path() -> Result<String, String> {
+    Err("剪贴板路径快捷键目前仅支持 macOS".into())
+}
+
+fn resolve_action(action: Action, mode: Mode, target: &str) -> Action {
+    match (action, mode) {
+        (Action::Default, _) if target.starts_with("ssh://") => Action::Zed,
+        (Action::Default, _) if target.starts_with("vscode-remote:") => Action::Vscode,
+        (Action::Default, Mode::Vscode) => Action::Vscode,
+        (Action::Default, Mode::Zed) => Action::Zed,
+        (action, _) => action,
+    }
+}
+
+/// 打开检索结果；默认动作优先按远程地址、其次按检索模式选择编辑器。
+pub async fn open_with_mode(
+    settings: &Settings,
+    action: Action,
+    mode: Mode,
+    target: &str,
+) -> Result<(), String> {
+    open(settings, resolve_action(action, mode, target), target).await
+}
+
 pub async fn open(settings: &Settings, action: Action, target: &str) -> Result<(), String> {
     let remote = target.starts_with("vscode-remote:") || target.starts_with("ssh://");
     if target.starts_with("ssh://") && !matches!(action, Action::Zed) {

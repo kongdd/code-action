@@ -65,6 +65,28 @@ pub struct Settings {
     pub aliases: BTreeMap<String, String>,
 }
 
+impl Settings {
+    pub fn validate(&self) -> Result<(), String> {
+        if [&self.code, &self.zed, &self.fs_binary].iter().any(|value| value.trim().is_empty()) {
+            return Err("可执行文件不能为空".into());
+        }
+        self.validate_nas()
+    }
+
+    pub(crate) fn validate_nas(&self) -> Result<(), String> {
+        let host = &self.nas_host;
+        if host.is_empty()
+            || host.starts_with('-')
+            || host.chars().any(char::is_whitespace)
+            || self.nas_database_dir.trim().is_empty()
+            || self.fs_search_config.trim().is_empty()
+        {
+            return Err("NAS 主机、数据库源目录和搜索配置须有效且不能为空".into());
+        }
+        Ok(())
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         let binary = dirs::home_dir().unwrap_or_default().join(".cargo/bin")
