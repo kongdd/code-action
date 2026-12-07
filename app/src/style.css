@@ -4,6 +4,7 @@
   color: #2b2f36;
   background: #fff;
   color-scheme: light dark;
+  overscroll-behavior: none;
   --border: #e6e8eb;
   --muted: #8b9099;
   --selected: #eff1f4;
@@ -16,7 +17,7 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; background: var(--surface); }
-#app { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+#app { display: flex; flex-direction: column; height: 100vh; overflow: clip; }
 
 button, input, select { font: inherit; color: inherit; }
 button { border: 0; background: transparent; cursor: pointer; }
@@ -120,6 +121,8 @@ header {
 #results {
   list-style: none;
   overflow-y: auto;
+  /* 到达列表边界时，不让 WebView 整页回弹。 */
+  overscroll-behavior-y: none;
   margin: 0;
   padding: 8px;
   flex: 1;
