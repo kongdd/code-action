@@ -10,6 +10,28 @@ async fn streams_utf8_characters_split_across_reads() {
     assert_eq!(output.into_inner(), text);
 }
 
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn moved_index_update_preserves_paths_and_omits_unknown_target() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let binary = dir.path().join("fs");
+    fs::write(&binary, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\n").unwrap();
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
+    let settings = Settings { fs_binary: binary.to_str().unwrap().into(), ..Settings::default() };
+    let source = Path::new("/tmp/旧 文件夹");
+    let target = Path::new("/tmp/新 文件夹");
+
+    for target in [None, Some(target)] {
+        update_moved(&settings, source, target).await.unwrap();
+        let args = fs::read_to_string(dir.path().join("fs.args")).unwrap();
+        let expected = ["updatedb", "moved", "--", source.to_str().unwrap()]
+            .into_iter().chain(target.and_then(Path::to_str)).collect::<Vec<_>>();
+        assert_eq!(args.lines().collect::<Vec<_>>(), expected);
+    }
+}
+
 #[test]
 fn nas_database_sync_does_not_publish_until_all_files_are_staged() {
     let source = tempfile::tempdir().unwrap();

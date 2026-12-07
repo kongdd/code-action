@@ -182,9 +182,15 @@ async fn search(
     code_action_core::search(&data, mode, &query, receiver).await
 }
 
+#[derive(Default)]
+struct FsUpdateLock(tokio::sync::Mutex<()>);
+
 #[tauri::command]
-async fn update_fs_database(target: String, app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+async fn update_fs_database(
+    target: String, app: tauri::AppHandle, state: State<'_, AppState>, lock: State<'_, FsUpdateLock>,
+) -> Result<(), String> {
     let settings = state.lock().map_err(|e| e.to_string())?.data.settings.clone();
+    let _guard = lock.0.lock().await;
     fs_update::update(&settings, &target, |output| {
         let _ = app.emit("fs-update-output", output);
     })
@@ -214,9 +220,26 @@ fn copy_file(path: String) -> Result<(), String> {
     actions::copy_file(&path)
 }
 
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn cut_file(path: String, app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let settings = state.lock().map_err(|e| e.to_string())?.data.settings.clone();
+    let cut = actions::cut_file(&path)?;
+    tauri::async_runtime::spawn(async move {
+        let Some((source, target)) = cut.wait_for_move().await else { return };
+        let lock = app.state::<FsUpdateLock>();
+        let _guard = lock.0.lock().await;
+        let error = fs_update::update_moved(&settings, &source, target.as_deref()).await.err();
+        let _ = app.emit("fs-cut-update", error);
+    });
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
 #[tauri::command]
 fn cut_file(path: String) -> Result<(), String> {
-    actions::cut_file(&path)
+    let _ = path;
+    Err("剪切文件仅支持 macOS".into())
 }
 
 #[tauri::command]
@@ -253,6 +276,7 @@ fn main() {
             let storage = Storage::load(config).map_err(std::io::Error::other)?;
             app.manage(Mutex::new(storage));
             app.manage(FsCancel::default());
+            app.manage(FsUpdateLock::default());
 
             let show_item = MenuItem::with_id(app, "show", "显示", true, None::<&str>)?;
             let settings_item = MenuItem::with_id(app, "settings", "设置", true, None::<&str>)?;

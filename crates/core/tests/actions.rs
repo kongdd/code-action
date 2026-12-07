@@ -47,6 +47,39 @@ fn native_file_clipboard_preserves_files_and_folders() {
     });
 }
 
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn cut_reference_follows_files_and_directories() {
+    use objc2_foundation::{NSString, NSURL};
+
+    let dir = tempfile::tempdir().unwrap();
+    let destination = dir.path().join("destination");
+    std::fs::create_dir(&destination).unwrap();
+    let file = dir.path().join("file.txt");
+    let folder = dir.path().join("folder");
+    std::fs::write(&file, "cut test").unwrap();
+    std::fs::create_dir(&folder).unwrap();
+
+    for source in [file, folder] {
+        let cut = objc2::rc::autoreleasepool(|_| {
+            let url = NSURL::fileURLWithPath(&NSString::from_str(source.to_str().unwrap()));
+            CutFile {
+                path: source.clone(),
+                identity: file_identity(&std::fs::symlink_metadata(&source).unwrap()),
+                reference: url.fileReferenceURL(),
+            }
+        });
+        let target = destination.join(source.file_name().unwrap());
+        std::fs::rename(&source, &target).unwrap();
+        // Recreating the old path must not hide the move.
+        std::fs::write(&source, "replacement").unwrap();
+        let (old, new) = tokio::time::timeout(Duration::from_secs(2), cut.wait_for_move())
+            .await.unwrap().unwrap();
+        assert_eq!(old, source);
+        assert_eq!(new.unwrap().canonicalize().unwrap(), target.canonicalize().unwrap());
+    }
+}
+
 #[test]
 fn clipboard_path_requires_existing_absolute_local_path() {
     let dir = tempfile::tempdir().unwrap();

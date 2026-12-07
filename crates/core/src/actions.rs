@@ -189,25 +189,13 @@ pub fn copy(text: &str) -> Result<(), String> {
 
 /// 将本地文件或目录以文件格式放入剪贴板，而非复制路径文本。
 pub fn copy_file(path: &str) -> Result<(), String> {
-    file_to_clipboard(path, false)
-}
-
-pub fn cut_file(path: &str) -> Result<(), String> {
-    file_to_clipboard(path, true)
-}
-
-fn file_to_clipboard(path: &str, cut: bool) -> Result<(), String> {
     let path = Path::new(path);
     if !path.is_absolute() || !path.exists() {
         return Err("目标路径不存在或不是绝对路径".into());
     }
     #[cfg(target_os = "macos")]
     {
-        return write_file_to_pasteboard(&objc2_app_kit::NSPasteboard::generalPasteboard(), path, cut);
-    }
-    #[cfg(not(target_os = "macos"))]
-    if cut {
-        return Err("剪切文件仅支持 macOS".into());
+        return write_file_to_pasteboard(&objc2_app_kit::NSPasteboard::generalPasteboard(), path, false);
     }
     #[cfg(target_os = "windows")]
     let output = std::process::Command::new("powershell.exe")
@@ -240,8 +228,6 @@ fn write_file_to_pasteboard(
     path: &Path,
     cut: bool,
 ) -> Result<(), String> {
-    use std::os::unix::fs::MetadataExt;
-
     use objc2::runtime::ProtocolObject;
     use objc2_app_kit::{NSPasteboardItem, NSPasteboardTypeFileURL};
     use objc2_foundation::{NSArray, NSString, NSURL};
@@ -253,8 +239,7 @@ fn write_file_to_pasteboard(
         let item = NSPasteboardItem::new();
         let url = file.absoluteString().ok_or(error)?;
         let metadata = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
-        let identity = ((metadata.dev(), metadata.ino()), metadata.created().ok());
-        let data = serde_json::to_string(&(path, identity)).map_err(|e| e.to_string())?;
+        let data = serde_json::to_string(&(path, file_identity(&metadata))).map_err(|e| e.to_string())?;
         if !item.setString_forType(&url, unsafe { NSPasteboardTypeFileURL })
             || !item.setString_forType(&NSString::from_str(&data), &NSString::from_str("com.code-action.cut-file"))
         {
@@ -269,23 +254,80 @@ fn write_file_to_pasteboard(
 }
 
 #[cfg(target_os = "macos")]
+type FileIdentity = ((u64, u64), Option<std::time::SystemTime>);
+
+#[cfg(target_os = "macos")]
+fn file_identity(metadata: &std::fs::Metadata) -> FileIdentity {
+    use std::os::unix::fs::MetadataExt;
+
+    ((metadata.dev(), metadata.ino()), metadata.created().ok())
+}
+
+#[cfg(target_os = "macos")]
+pub struct CutFile {
+    path: PathBuf,
+    identity: FileIdentity,
+    reference: Option<objc2::rc::Retained<objc2_foundation::NSURL>>,
+}
+
+#[cfg(target_os = "macos")]
+pub fn cut_file(path: &str) -> Result<CutFile, String> {
+    use objc2_app_kit::NSPasteboard;
+    use objc2_foundation::{NSString, NSURL};
+
+    let source = PathBuf::from(path);
+    if !source.is_absolute() || !source.exists() {
+        return Err("目标路径不存在或不是绝对路径".into());
+    }
+    let metadata = std::fs::symlink_metadata(&source).map_err(|e| e.to_string())?;
+    let reference = NSURL::fileURLWithPath(&NSString::from_str(path)).fileReferenceURL();
+    write_file_to_pasteboard(&NSPasteboard::generalPasteboard(), &source, true)?;
+    Ok(CutFile { path: source, identity: file_identity(&metadata), reference })
+}
+
+#[cfg(target_os = "macos")]
+impl CutFile {
+    pub async fn wait_for_move(self) -> Option<(PathBuf, Option<PathBuf>)> {
+        // Copying something else does not cancel a move already in progress.
+        tokio::time::timeout(Duration::from_secs(30 * 60), async {
+            loop {
+                let moved = match tokio::fs::symlink_metadata(&self.path).await {
+                    Ok(metadata) => file_identity(&metadata) != self.identity,
+                    Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+                };
+                if moved {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            let destination = objc2::rc::autoreleasepool(|_| self.destination());
+            (self.path, destination)
+        }).await.ok()
+    }
+
+    fn destination(&self) -> Option<PathBuf> {
+        // shortcut: file references cannot identify a cross-volume destination.
+        let url = self.reference.as_ref()?.filePathURL()?;
+        let path = PathBuf::from(url.path()?.to_string());
+        let metadata = std::fs::symlink_metadata(&path).ok()?;
+        (file_identity(&metadata) == self.identity).then_some(path)
+    }
+}
+
+#[cfg(target_os = "macos")]
 pub fn clipboard_cut_path() -> Option<String> {
     read_cut_path(&objc2_app_kit::NSPasteboard::generalPasteboard())
 }
 
 #[cfg(target_os = "macos")]
 fn read_cut_path(board: &objc2_app_kit::NSPasteboard) -> Option<String> {
-    use std::os::unix::fs::MetadataExt;
     use objc2_foundation::NSString;
 
     let revision = board.changeCount();
     let data = board.stringForType(&NSString::from_str("com.code-action.cut-file"))?;
-    let (path, (identity, created)): (String, ((u64, u64), Option<std::time::SystemTime>)) =
-        serde_json::from_str(&data.to_string()).ok()?;
+    let (path, identity): (String, FileIdentity) = serde_json::from_str(&data.to_string()).ok()?;
     let metadata = std::fs::symlink_metadata(&path).ok()?;
-    (identity == (metadata.dev(), metadata.ino())
-        && created == metadata.created().ok()
-        && board.changeCount() == revision).then_some(path)
+    (file_identity(&metadata) == identity && board.changeCount() == revision).then_some(path)
 }
 
 #[cfg(target_os = "macos")]

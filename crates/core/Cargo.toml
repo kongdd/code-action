@@ -12,7 +12,7 @@ rusqlite = { version = "0.38", features = ["bundled"] }
 dirs = "6"
 url = "2"
 tempfile = "3"
-tokio = { workspace = true, features = ["io-util"] }
+tokio = { workspace = true, features = ["fs", "io-util"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

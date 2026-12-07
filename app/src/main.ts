@@ -102,14 +102,23 @@ let cutPath: string | null = null;
 let cutSync = 0;
 let saveTimer: ReturnType<typeof setTimeout>;
 let noticeTimer: ReturnType<typeof setTimeout>;
+let keepNotice = false;
+let pendingCutError: string | null = null;
 
-function report(message: unknown, success = false) {
+function report(message: unknown, success = false, keep = false) {
+  keepNotice = keep;
   notice.textContent = String(message);
   notice.dataset.kind = success ? "success" : "error";
   notice.hidden = false;
   // 提示自动退场，避免长期占据顶部。
   clearTimeout(noticeTimer);
   noticeTimer = setTimeout(() => { notice.hidden = true; }, success ? 3000 : 8000);
+}
+
+function showCutError() {
+  if (!pendingCutError || !document.hasFocus()) return;
+  report(pendingCutError, false, true);
+  pendingCutError = null;
 }
 
 async function syncCutPath() {
@@ -263,7 +272,7 @@ function schedule(delay = 180) {
   closeMenu();
   render();
   empty.hidden = true;
-  notice.hidden = true;
+  if (!keepNotice) notice.hidden = true;
   loading.hidden = false;
   timer = setTimeout(() => void search(request), delay);
 }
@@ -373,7 +382,7 @@ function context(event: MouseEvent, item: Item) {
       void invoke("cut_file", { path: item.path })
         .then(async () => {
           await syncCutPath();
-          report("已剪切 · Finder ⌥⌘V · Explorer P / ⌘V", true);
+          report("已剪切 · Finder ⌥⌘V · Explorer P / ⌘V · 仅刷新本地索引", true);
         })
         .catch(report);
     }]);
@@ -700,7 +709,10 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-window.addEventListener("focus", () => { void syncCutPath().catch(report); });
+window.addEventListener("focus", () => {
+  void syncCutPath().catch(report);
+  showCutError();
+});
 
 async function init() {
   store = await invoke<Store>("load_store");
@@ -714,6 +726,12 @@ async function init() {
     query.select();
   });
   await listen<string>("clipboard-error", (event) => report(event.payload));
+  await listen<string | null>("fs-cut-update", (event) => {
+    void syncCutPath().catch(report);
+    if (mode === "fs" && settingsPanel.hidden && document.hasFocus()) schedule(0);
+    if (event.payload) pendingCutError = event.payload;
+    showCutError();
+  });
   await listen("open-settings", () => settings(true));
   await listen("launcher-show", () => {
     void syncCutPath().catch(report);

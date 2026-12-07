@@ -38,6 +38,27 @@ pub async fn update(
     }
 }
 
+#[cfg(target_os = "macos")]
+pub async fn update_moved(settings: &Settings, source: &Path, target: Option<&Path>) -> Result<(), String> {
+    let output = command(&settings.fs_binary)
+        .args(["updatedb", "moved", "--"])
+        .args(std::iter::once(source).chain(target))
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .await
+        .map_err(|error| format!("无法启动 fs：{error}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if stderr.contains("unknown index name: moved") || stderr.contains("unrecognized subcommand 'moved'") {
+        return Err("请升级 fs 至支持 updatedb moved 的版本".into());
+    }
+    let detail = if stderr.trim().is_empty() { output.status.to_string() } else { stderr.trim().to_owned() };
+    Err(format!("未能完整更新本地 fs 索引：{detail}"))
+}
+
 async fn run(command: &mut Command, on_output: &impl Fn(String)) -> Result<(), String> {
     let mut child = command
         .stdin(Stdio::null())
