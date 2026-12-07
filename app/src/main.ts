@@ -363,8 +363,12 @@ function context(event: MouseEvent, item: Item) {
   );
   actions.push([store.preferences.favorites.includes(item.path) ? "取消置顶" : "置顶", () => void pin(item)]);
   if (!item.remote) {
-    const copyFile = () => { void invoke("copy_file", { path: item.path }).then(syncCutPath).catch(report); };
-    actions.push(["复制文件", copyFile]);
+    actions.push(["复制文件", () => {
+      void invoke("copy_file", { path: item.path })
+        .then(syncCutPath)
+        .then(() => report(IS_MAC ? "已复制 · Finder ⌘V" : "已复制文件", true))
+        .catch(report);
+    }]);
     if (IS_MAC) actions.push(["剪切文件（Finder 中按 ⌥⌘V）", () => {
       void invoke("cut_file", { path: item.path })
         .then(async () => {

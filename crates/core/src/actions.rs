@@ -243,28 +243,29 @@ fn write_file_to_pasteboard(
     use std::os::unix::fs::MetadataExt;
 
     use objc2::runtime::ProtocolObject;
-    use objc2_app_kit::{NSPasteboardItem, NSPasteboardTypeFileURL, NSPasteboardWriting};
+    use objc2_app_kit::{NSPasteboardItem, NSPasteboardTypeFileURL};
     use objc2_foundation::{NSArray, NSString, NSURL};
 
     // 直接写入 AppKit 文件剪贴板，不依赖外部脚本进程。
     let error = "无法写入系统文件剪贴板";
     let file = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
-    let item = NSPasteboardItem::new();
-    let url = file.absoluteString().ok_or(error)?;
-    if !item.setString_forType(&url, unsafe { NSPasteboardTypeFileURL }) {
-        return Err(error.into());
-    }
-    if cut {
+    let item = if cut {
+        let item = NSPasteboardItem::new();
+        let url = file.absoluteString().ok_or(error)?;
         let metadata = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
         let identity = ((metadata.dev(), metadata.ino()), metadata.created().ok());
         let data = serde_json::to_string(&(path, identity)).map_err(|e| e.to_string())?;
-        if !item.setString_forType(&NSString::from_str(&data), &NSString::from_str("com.code-action.cut-file")) {
+        if !item.setString_forType(&url, unsafe { NSPasteboardTypeFileURL })
+            || !item.setString_forType(&NSString::from_str(&data), &NSString::from_str("com.code-action.cut-file"))
+        {
             return Err(error.into());
         }
-    }
-    let item: &ProtocolObject<dyn NSPasteboardWriting> = ProtocolObject::from_ref(&*item);
+        ProtocolObject::from_retained(item)
+    } else {
+        ProtocolObject::from_retained(file)
+    };
     board.clearContents();
-    board.writeObjects(&NSArray::from_slice(&[item])).then_some(()).ok_or_else(|| error.into())
+    board.writeObjects(&NSArray::from_retained_slice(&[item])).then_some(()).ok_or_else(|| error.into())
 }
 
 #[cfg(target_os = "macos")]

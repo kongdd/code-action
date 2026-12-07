@@ -17,6 +17,8 @@ npm run test        # Rust 单元测试
 仓库根目录是 Cargo 工作区：`crates/core` 存放共享逻辑，`crates/cli` 是命令行版（产物 `ca`），`app/src-tauri` 只负责界面与系统集成。
 Cargo 产物目录由 Cargo 配置决定，可用 `CARGO_TARGET_DIR` 覆盖；CI 中位于 `target`。
 
+macOS 用户可先退出旧版，再在仓库根目录运行 `bash build.sh`，构建并安装到 `/Applications/Code Action.app`。
+
 ### Bash 函数
 
 ```bash

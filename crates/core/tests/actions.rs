@@ -31,10 +31,15 @@ fn native_file_clipboard_preserves_files_and_folders() {
             assert!(board
                 .propertyListForType(&NSString::from_str("NSFilenamesPboardType"))
                 .is_some());
+            write_file_to_pasteboard(&board, path, false).unwrap();
+            let value = board.stringForType(unsafe { NSPasteboardTypeFileURL }).unwrap();
+            assert_eq!(url::Url::parse(&value.to_string()).unwrap().to_file_path().unwrap(), path);
+            assert!(board
+                .propertyListForType(&NSString::from_str("NSFilenamesPboardType"))
+                .is_some());
+            assert!(board.stringForType(&NSString::from_str("com.code-action.cut-file")).is_none());
+            assert!(read_cut_path(&board).is_none());
         }
-        write_file_to_pasteboard(&board, &file, false).unwrap();
-        assert!(board.stringForType(&NSString::from_str("com.code-action.cut-file")).is_none());
-        assert!(read_cut_path(&board).is_none());
         write_file_to_pasteboard(&board, &file, true).unwrap();
         std::fs::rename(&file, dir.path().join("moved")).unwrap();
         assert!(read_cut_path(&board).is_none());
