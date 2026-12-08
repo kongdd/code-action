@@ -69,6 +69,7 @@ pub struct SettingsView {
     alias_save: Option<Task<()>>,
     merge_history: bool,
     directory_opener: DirectoryOpener,
+    nas_confirm: bool,
 }
 
 impl SettingsView {
@@ -100,6 +101,7 @@ impl SettingsView {
             alias_save: None,
             merge_history: settings.merge_history,
             directory_opener: settings.directory_opener,
+            nas_confirm: false,
         }
     }
 
@@ -120,6 +122,7 @@ impl SettingsView {
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     if let Some(settings) = &mut this.settings {
                                         settings.tab = tab;
+                                        settings.nas_confirm = false;
                                     }
                                     cx.notify();
                                 })),
@@ -130,7 +133,7 @@ impl SettingsView {
             Tab::Shortcuts => self.shortcuts.render(launcher, colors, cx),
             Tab::Aliases => self.render_aliases(colors),
             Tab::General => self.general(colors, cx),
-            Tab::Index => render_index(launcher, colors, cx),
+            Tab::Index => render_index(launcher, self.nas_confirm, colors, cx),
         };
         div()
             .flex_1()
@@ -325,7 +328,7 @@ fn save_buttons(colors: Palette, cx: &mut Context<Launcher>) -> Div {
         )
 }
 
-fn render_index(launcher: &Launcher, colors: Palette, cx: &mut Context<Launcher>) -> Div {
+fn render_index(launcher: &Launcher, nas_confirm: bool, colors: Palette, cx: &mut Context<Launcher>) -> Div {
     let actions = [("local", "更新本地索引"), ("nas", "更新 NAS 索引")];
     div()
         .flex()
@@ -338,11 +341,48 @@ fn render_index(launcher: &Launcher, colors: Palette, cx: &mut Context<Launcher>
                 .border_1()
                 .border_color(colors.accent)
                 .text_color(colors.accent)
-                .disabled(launcher.updating)
-                .on_click(
-                    cx.listener(move |this, _, window, cx| this.update_index(target, window, cx)),
-                )
+                .disabled(launcher.updating || nas_confirm)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if target == "nas" {
+                        if let Some(view) = &mut this.settings {
+                            view.nas_confirm = true;
+                        }
+                        cx.notify();
+                    } else {
+                        this.update_index(target, window, cx);
+                    }
+                }))
         })))
+        .when(nas_confirm, |panel| {
+            panel.child(
+                div().flex().flex_col().gap_2().p_3().rounded_md()
+                    .border_1().border_color(colors.accent)
+                    .child(format!(
+                        "将使用 {} 中的数据库覆盖 ~/.config/fs/ 中的同名文件，并将搜索配置改为 {}。是否继续？",
+                        launcher.store.settings.nas_database_dir,
+                        launcher.store.settings.fs_search_config,
+                    ))
+                    .child(div().flex().gap_2()
+                        .child(colors.button("nas-confirm", "确认覆盖并更新").on_click(
+                            cx.listener(|this, _, window, cx| {
+                                let confirmed = this.settings.as_mut().is_some_and(|view| {
+                                    std::mem::take(&mut view.nas_confirm)
+                                });
+                                if confirmed {
+                                    this.update_index("nas", window, cx);
+                                }
+                            }),
+                        ))
+                        .child(colors.button("nas-cancel", "取消").on_click(
+                            cx.listener(|this, _, _, cx| {
+                                if let Some(view) = &mut this.settings {
+                                    view.nas_confirm = false;
+                                }
+                                cx.notify();
+                            }),
+                        ))),
+            )
+        })
         .child(colors.hint("NAS 更新使用基础设置中已保存的配置。"))
         .child(colors.hint(launcher.index_status.clone()))
         .child(

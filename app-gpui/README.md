@@ -7,7 +7,7 @@
 在仓库根目录执行：
 
 ```sh
-cargo run --locked --manifest-path app-gpui/Cargo.toml
+cargo run --manifest-path app-gpui/Cargo.toml
 ```
 
 - macOS：安装 Xcode Command Line Tools。
@@ -28,4 +28,4 @@ cargo run --locked --manifest-path app-gpui/Cargo.toml
 - Linux 托盘要求桌面环境支持 StatusNotifierItem（GNOME 通常需 AppIndicator 扩展）。Wayland 全局快捷键要求桌面环境实现 `GlobalShortcuts` portal，组合键由系统授权；若不支持，仍可使用普通窗口。
 - macOS 支持剪切文件：在 Finder 中按 `⌥⌘V` 移动后，自动刷新受影响的 `fs` 索引条目。
 
-[三平台构建与测试](../.github/workflows/build-gpui.yml) 独立于 Tauri 版，不发布安装包。
+[三平台构建与测试](../.github/workflows/build-gpui.yml) 独立于 Tauri 版。Cargo.lock 不入库；CI 临时生成后以 `--locked` 完成 GPUI 测试和 release 构建，并上传各平台可执行文件供验收。正式安装包仍由旧版 Release 工作流生成，待 GPUI 实机验收后切换。

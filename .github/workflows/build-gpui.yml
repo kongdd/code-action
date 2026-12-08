@@ -41,5 +41,19 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config libfontconfig1-dev libwayland-dev \
             libxkbcommon-dev libxkbcommon-x11-dev
-      - run: cargo test --locked
-      - run: cargo build --locked
+      # Lockfile stays local to the runner; both commands use the same resolution.
+      - name: Resolve dependencies
+        run: cargo generate-lockfile
+      - name: Test GPUI
+        run: cargo test --locked
+      - name: Test shared core and CLI
+        run: cargo test --manifest-path ../Cargo.toml -p code-action-core -p code-action-cli
+      - name: Build release executable
+        run: cargo build --locked --release
+      - uses: actions/upload-artifact@v6
+        with:
+          name: code-action-gpui-${{ matrix.os }}
+          path: |
+            app-gpui/target/release/code-action-gpui
+            app-gpui/target/release/code-action-gpui.exe
+          if-no-files-found: error

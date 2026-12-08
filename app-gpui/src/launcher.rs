@@ -6,7 +6,7 @@ use code_action_core::{
 };
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, Entity, ScrollStrategy, Task,
-    UniformListScrollHandle, Window,
+    UniformListScrollHandle, Window, Point, Pixels,
 };
 use gpui_component::input::{InputEvent, InputState};
 use std::{collections::VecDeque, sync::Arc, time::Duration};
@@ -64,10 +64,12 @@ pub struct Launcher {
     pub query: Entity<InputState>,
     pub items: Vec<Item>,
     pub selected: usize,
+    pub(crate) pointer_position: Option<Point<Pixels>>,
     pub scroll: UniformListScrollHandle,
     pub loading: bool,
     search: Option<(Task<()>, oneshot::Sender<()>)>,
     opening: bool,
+    preference_save: Option<Task<()>>,
     hidden: bool,
     pub cut_path: Option<String>,
     #[cfg(target_os = "macos")]
@@ -101,6 +103,7 @@ impl Launcher {
         cx.subscribe_in(&query, window, |this, _, event, window, cx| {
             if matches!(event, InputEvent::Change) && this.remember_query(cx) {
                 this.schedule(Duration::from_millis(180), window, cx);
+                this.schedule_preference_save(cx);
             }
         })
         .detach();
@@ -132,10 +135,12 @@ impl Launcher {
             query,
             items: Vec::new(),
             selected: 0,
+            pointer_position: None,
             scroll: UniformListScrollHandle::new(),
             loading: false,
             search: None,
             opening: false,
+            preference_save: None,
             hidden: false,
             cut_path: None,
             #[cfg(target_os = "macos")]
@@ -164,6 +169,18 @@ impl Launcher {
         }
         *entry = value.to_string();
         true
+    }
+
+    fn schedule_preference_save(&mut self, cx: &mut Context<Self>) {
+        let timer = cx.background_executor().timer(Duration::from_millis(400));
+        self.preference_save = Some(cx.spawn(async move |entity, cx| {
+            timer.await;
+            let _ = entity.update(cx, |this, cx| {
+                if let Err(error) = this.save() {
+                    this.report(error, true, cx);
+                }
+            });
+        }));
     }
 
     pub fn save(&mut self) -> Result<(), String> {
@@ -206,6 +223,7 @@ impl Launcher {
             input.focus(window, cx);
         });
         self.schedule(Duration::ZERO, window, cx);
+        self.schedule_preference_save(cx);
     }
 
     pub fn schedule(&mut self, delay: Duration, window: &Window, cx: &mut Context<Self>) {
@@ -362,7 +380,7 @@ impl Launcher {
                             }
                             Ok(_) => {
                                 this.sync_cut_path(cx);
-                                this.report("已复制文件", false, cx);
+                                this.report(if cfg!(target_os = "macos") { "已复制 · Finder ⌘V" } else { "已复制文件" }, false, cx);
                             }
                             Err(error) => this.report(error, true, cx),
                         })
@@ -391,7 +409,7 @@ impl Launcher {
             Err(error) => return self.report(error, true, cx),
         };
         self.sync_cut_path(cx);
-        self.report("已剪切；在 Finder 中按 ⌥⌘V 移动", false, cx);
+        self.report("已剪切 · Finder ⌥⌘V · Explorer P / ⌘V · 仅刷新本地索引", false, cx);
         let settings = self.store.settings.clone();
         let lock = self.index_lock.clone();
         let job = self.runtime.spawn(async move {

@@ -109,8 +109,23 @@ impl Launcher {
             })
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |this, _, _, cx| this.select(index, cx)),
+                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                    this.pointer_position = Some(event.position);
+                    this.select(index, cx);
+                }),
             )
+            .on_mouse_move(cx.listener(move |this, event: &gpui::MouseMoveEvent, _, cx| {
+                // Only a real pointer movement selects a row; never scroll from hover.
+                // A stationary cursor after keyboard scrolling or menu dismissal must not reselect.
+                if this.pointer_position.replace(event.position) != Some(event.position)
+                    && event.pressed_button.is_none()
+                    && index < this.items.len()
+                    && this.selected != index
+                {
+                    this.selected = index;
+                    cx.notify();
+                }
+            }))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.item_command(index, ItemCommand::Open(Action::Default), window, cx);
             }))
@@ -146,6 +161,7 @@ impl Launcher {
                     let path = path.clone();
                     menu = menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
                         let _ = weak.update(cx, |this, cx| {
+                            this.pointer_position = Some(window.mouse_position());
                             if this.items.get(index).is_some_and(|item| item.path == path) {
                                 this.item_command(index, command, window, cx);
                             }
@@ -247,6 +263,32 @@ fn highlight(text: String, terms: &[String], color: Hsla) -> StyledText {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn menus_keep_local_and_remote_actions_distinct() {
+        let local = Item::new("/tmp/project".into());
+        let remote = Item::new("ssh://host/project".into());
+        let labels = |item: &Item| item_menu(Mode::Vscode, item, false)
+            .into_iter().map(|(label, _)| label).collect::<Vec<_>>();
+        assert!(labels(&local).contains(&"复制文件"));
+        assert!(labels(&local).contains(&"打开所在目录"));
+        assert!(labels(&remote).contains(&"用 Zed 打开"));
+        assert!(!labels(&remote).contains(&"复制文件"));
+        assert!(!labels(&remote).contains(&"用 VSCode 打开"));
+        assert!(!labels(&remote).contains(&"打开所在目录"));
+    }
+
+    #[test]
+    fn history_removal_only_for_vscode_project_results() {
+        let mut item = Item::new("/tmp/project".into());
+        item.vscode_history = true;
+        let has_remove = |mode| item_menu(mode, &item, true).iter()
+            .any(|(_, cmd)| matches!(cmd, ItemCommand::RemoveHistory));
+        assert!(has_remove(Mode::Vscode));
+        assert!(!has_remove(Mode::Fs));
+        assert!(item_menu(Mode::Vscode, &item, true).iter()
+            .any(|(label, _)| *label == "取消置顶"));
+    }
 
     #[test]
     fn highlights_overlap_without_splitting_unicode() {
