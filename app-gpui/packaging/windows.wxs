@@ -6,24 +6,21 @@
     <MediaTemplate EmbedCab="yes"/>
     <Icon Id="AppIcon" SourceFile="..\app\src-tauri\icons\icon.ico"/>
     <Property Id="ARPPRODUCTICON" Value="AppIcon"/>
+    <Property Id="DISABLEADVTSHORTCUTS" Value="1"/>
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFiles64Folder">
         <Directory Id="INSTALLFOLDER" Name="Code Action GPUI">
           <Component Id="Executable" Guid="*" Win64="yes">
-            <File Id="AppExe" Source="target\release\code-action-gpui.exe" KeyPath="yes"/>
+            <File Id="AppExe" Source="target\release\code-action-gpui.exe" KeyPath="yes">
+              <Shortcut Id="AppShortcut" Name="Code Action GPUI" Directory="ProgramMenuFolder" Advertise="yes" WorkingDirectory="INSTALLFOLDER" Icon="AppIcon"/>
+            </File>
           </Component>
         </Directory>
       </Directory>
-      <Directory Id="ProgramMenuFolder">
-        <Component Id="StartMenu" Guid="74A47280-4E21-41C5-A4A9-94D9EE49A7FB" Win64="yes">
-          <Shortcut Id="AppShortcut" Name="Code Action GPUI" Target="[INSTALLFOLDER]code-action-gpui.exe" WorkingDirectory="INSTALLFOLDER" Icon="AppIcon"/>
-          <RegistryValue Root="HKLM" Key="Software\kongdd\CodeActionGPUI" Name="MsiInstalled" Type="integer" Value="1" KeyPath="yes"/>
-        </Component>
-      </Directory>
+      <Directory Id="ProgramMenuFolder"/>
     </Directory>
     <Feature Id="Main" Title="Code Action" Level="1">
       <ComponentRef Id="Executable"/>
-      <ComponentRef Id="StartMenu"/>
     </Feature>
   </Product>
 </Wix>
