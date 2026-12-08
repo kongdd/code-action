@@ -3,6 +3,7 @@ use gpui::{
     prelude::*, px, rgb,
 };
 use gpui_component::{
+    StyledExt as _,
     Icon,
     button::{Button, ButtonVariants as _},
     input::Input,
@@ -65,8 +66,7 @@ impl Render for Launcher {
         };
         div()
             .relative()
-            .flex()
-            .flex_col()
+            .v_flex()
             .size_full()
             .overflow_hidden()
             .bg(colors.surface)
@@ -133,8 +133,7 @@ impl Launcher {
                 menu
             });
         div()
-            .flex()
-            .items_center()
+            .h_flex()
             .flex_shrink_0()
             .gap_3()
             .px(px(18.))
@@ -143,8 +142,7 @@ impl Launcher {
             .border_color(colors.border)
             .child(
                 div()
-                    .flex()
-                    .items_center()
+                    .h_flex()
                     .gap(px(10.))
                     .flex_shrink_0()
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
@@ -200,8 +198,7 @@ impl Launcher {
 
 pub(crate) fn form_row(label: impl Into<gpui::SharedString>, input: impl IntoElement) -> Div {
     div()
-        .flex()
-        .items_center()
+        .h_flex()
         .gap(px(10.))
         .child(div().w(px(190.)).flex_shrink_0().child(label.into()))
         .child(div().flex_1().min_w_0().child(input))

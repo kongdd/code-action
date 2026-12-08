@@ -6,6 +6,7 @@ use gpui::{
     AnyElement, Context, FontWeight, HighlightStyle, Hsla, MouseButton, StyledText, div, img,
     prelude::*, px, uniform_list,
 };
+use gpui_component::StyledExt as _;
 use gpui_component::menu::{ContextMenuExt as _, PopupMenuItem};
 use std::{ops::Range, path::Path};
 
@@ -29,8 +30,7 @@ impl Launcher {
             };
             return div()
                 .flex_1()
-                .flex()
-                .flex_col()
+                .v_flex()
                 .items_center()
                 .justify_center()
                 .gap(px(6.))
@@ -86,8 +86,7 @@ impl Launcher {
         div()
             .id(index)
             .relative()
-            .flex()
-            .items_center()
+            .h_flex()
             .w_full()
             .h(px(52.))
             .gap(px(14.))
@@ -135,8 +134,7 @@ impl Launcher {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .flex()
-                    .flex_col()
+                    .v_flex()
                     .gap(px(2.))
                     .child(
                         div()

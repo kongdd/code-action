@@ -5,6 +5,7 @@ use gpui::{
     px, rgb,
 };
 use gpui_component::{
+    StyledExt as _,
     checkbox::Checkbox,
     menu::{DropdownMenu as _, PopupMenuItem},
     switch::Switch,
@@ -28,6 +29,10 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("clipboard-zed", "用 Zed 打开剪贴板路径"),
 ];
 
+pub(crate) fn action_label(action: &str) -> Option<&'static str> {
+    ACTIONS.iter().find_map(|&(id, label)| (id == action).then_some(label))
+}
+
 pub const PRIMARY: &str = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
 pub const SEARCH_CONTEXT: &str = "CodeActionSearch";
 
@@ -45,20 +50,7 @@ pub fn bind_keys(cx: &mut App) {
     use SearchKey::*;
     // Scope these bindings to the search input, leaving settings and IME editing alone.
     let context = Some("CodeActionSearch > Input");
-    let (pin, numbers) = if cfg!(target_os = "macos") {
-        (
-            "cmd-enter",
-            ["cmd-1", "cmd-2", "cmd-3", "cmd-4", "cmd-5", "cmd-6", "cmd-7", "cmd-8", "cmd-9"],
-        )
-    } else {
-        (
-            "ctrl-enter",
-            [
-                "ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5", "ctrl-6", "ctrl-7", "ctrl-8",
-                "ctrl-9",
-            ],
-        )
-    };
+    let primary = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
     cx.bind_keys(
         [
             KeyBinding::new("up", Move(-1), context),
@@ -66,16 +58,13 @@ pub fn bind_keys(cx: &mut App) {
             KeyBinding::new("pageup", Move(-10), context),
             KeyBinding::new("pagedown", Move(10), context),
             KeyBinding::new("enter", Open, context),
-            KeyBinding::new(pin, Pin, context),
+            KeyBinding::new(&format!("{primary}-enter"), Pin, context),
             KeyBinding::new("escape", Minimize, context),
         ]
         .into_iter()
-        .chain(
-            numbers
-                .into_iter()
-                .enumerate()
-                .map(|(i, key)| KeyBinding::new(key, OpenRow(i), context)),
-        ),
+        .chain((0..9).map(|i| {
+            KeyBinding::new(&format!("{primary}-{}", i + 1), OpenRow(i), context)
+        })),
     );
 }
 
@@ -115,8 +104,7 @@ impl Editor {
     pub fn render(&self, launcher: &Launcher, colors: Palette, cx: &mut Context<Launcher>) -> Div {
         let (message, error) = &launcher.shortcut_status;
         div()
-            .flex()
-            .flex_col()
+            .v_flex()
             .gap(px(10.))
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(record))
@@ -172,11 +160,7 @@ impl Editor {
             &shortcut.accelerator
         };
         let action = shortcut.action.clone();
-        let label = ACTIONS
-            .iter()
-            .find(|(id, _)| *id == action)
-            .map(|(_, label)| *label)
-            .unwrap_or(&action);
+        let label = action_label(&action).unwrap_or(&action);
         let weak = cx.weak_entity();
         let actions = colors
             .button(("shortcut-action", i), label.to_owned())
@@ -190,12 +174,7 @@ impl Editor {
                     menu = menu.item(PopupMenuItem::new(label).checked(id == action).on_click(
                         move |_, _, cx| {
                             let _ = weak.update(cx, |this, cx| {
-                                if let Some(shortcut) =
-                                    editor(this).and_then(|editor| editor.shortcuts.get_mut(i))
-                                {
-                                    shortcut.action = id.into();
-                                    save(this, cx);
-                                }
+                                edit_shortcut(this, i, cx, |item| item.action = id.into());
                             });
                         },
                     ));
@@ -203,8 +182,7 @@ impl Editor {
                 menu
             });
         div()
-            .flex()
-            .items_center()
+            .h_flex()
             .gap(px(10.))
             .child(
                 colors
@@ -229,23 +207,13 @@ impl Editor {
                         .label("自动复制")
                         .checked(shortcut.auto_copy)
                         .on_click(cx.listener(move |this, checked, _, cx| {
-                            if let Some(shortcut) =
-                                editor(this).and_then(|editor| editor.shortcuts.get_mut(i))
-                            {
-                                shortcut.auto_copy = *checked;
-                                save(this, cx);
-                            }
+                            edit_shortcut(this, i, cx, |item| item.auto_copy = *checked);
                         })),
                 )
             })
             .child(Switch::new(("shortcut-enabled", i)).checked(shortcut.enabled).on_click(
                 cx.listener(move |this, checked, _, cx| {
-                    if let Some(shortcut) =
-                        editor(this).and_then(|editor| editor.shortcuts.get_mut(i))
-                    {
-                        shortcut.enabled = *checked;
-                        save(this, cx);
-                    }
+                    edit_shortcut(this, i, cx, |item| item.enabled = *checked);
                 }),
             ))
             .child(colors.button(("remove-shortcut", i), "🗑").tooltip("删除快捷键").on_click(
@@ -262,6 +230,15 @@ impl Editor {
 
 fn editor(launcher: &mut Launcher) -> Option<&mut Editor> {
     launcher.settings.as_mut().map(|settings| &mut settings.shortcuts)
+}
+
+fn edit_shortcut(
+    this: &mut Launcher, i: usize, cx: &mut Context<Launcher>, edit: impl FnOnce(&mut Shortcut),
+) {
+    if let Some(item) = editor(this).and_then(|editor| editor.shortcuts.get_mut(i)) {
+        edit(item);
+        save(this, cx);
+    }
 }
 
 fn record(
@@ -289,19 +266,16 @@ fn record(
 
 fn accelerator(keystroke: &Keystroke) -> Option<String> {
     let modifiers = keystroke.modifiers;
-    let mut parts = vec![];
-    if modifiers.platform {
-        parts.push(if cfg!(target_os = "macos") { "Command" } else { "Super" });
-    }
-    if modifiers.control {
-        parts.push("Control");
-    }
-    if modifiers.alt {
-        parts.push("Alt");
-    }
-    if modifiers.shift {
-        parts.push("Shift");
-    }
+    let platform = if cfg!(target_os = "macos") { "Command" } else { "Super" };
+    let mut parts: Vec<_> = [
+        (modifiers.platform, platform),
+        (modifiers.control, "Control"),
+        (modifiers.alt, "Alt"),
+        (modifiers.shift, "Shift"),
+    ]
+    .into_iter()
+    .filter_map(|(pressed, name)| pressed.then_some(name))
+    .collect();
     if parts.is_empty() {
         return None;
     }
@@ -321,20 +295,16 @@ fn accelerator(keystroke: &Keystroke) -> Option<String> {
 
 fn save(this: &mut Launcher, cx: &mut Context<Launcher>) {
     let Some(shortcuts) = editor(this).map(|editor| editor.shortcuts.clone()) else { return };
-    match desktop::configure(&shortcuts, cx) {
-        Ok(message) => {
-            let old = std::mem::replace(&mut this.store.settings.shortcuts, shortcuts);
-            match this.save() {
-                Ok(()) => this.shortcut_status = (message, false),
-                Err(error) => {
-                    this.store.settings.shortcuts = old;
-                    let _ = desktop::configure(&this.store.settings.shortcuts, cx);
-                    this.shortcut_status = (error, true);
-                }
-            }
+    let result = desktop::configure(&shortcuts, cx).and_then(|message| {
+        let old = std::mem::replace(&mut this.store.settings.shortcuts, shortcuts);
+        if let Err(error) = this.save() {
+            this.store.settings.shortcuts = old;
+            let _ = desktop::configure(&this.store.settings.shortcuts, cx);
+            return Err(error);
         }
-        Err(error) => this.shortcut_status = (error, true),
-    }
+        Ok(message)
+    });
+    this.shortcut_status = desktop::status(result);
     if this.shortcut_status.1 {
         let restored = this.store.settings.shortcuts.clone();
         if let Some(editor) = editor(this) {

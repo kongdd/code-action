@@ -34,11 +34,6 @@ fn placeholder(mode: Mode) -> &'static str {
     }
 }
 
-fn load_config() -> Result<Storage, String> {
-    let path = store::config_path().ok_or("无法定位配置目录")?;
-    load_shared_config(path)
-}
-
 // Canonical configuration wins when both files exist. Never overwrite an existing
 // CLI/Tauri config or delete the preview file. Migrate only if canonical is absent.
 fn load_shared_config(path: std::path::PathBuf) -> Result<Storage, String> {
@@ -95,7 +90,9 @@ pub struct Launcher {
 
 impl Launcher {
     pub fn new(runtime: Handle, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let storage = load_config();
+        let storage = store::config_path()
+            .ok_or_else(|| "无法定位配置目录".to_owned())
+            .and_then(load_shared_config);
         let notice = storage.as_ref().err().map(|error| (error.clone(), true));
         let store = storage.as_ref().map(|storage| storage.data.clone()).unwrap_or_default();
         let mode = MODES
@@ -196,10 +193,14 @@ impl Launcher {
         self.storage.as_mut().map_err(|error| error.clone())?.save(self.store.clone())
     }
 
-    pub fn save_on_close(&mut self, cx: &App) {
+    fn save_current(&mut self, cx: &App) -> Result<(), String> {
         self.remember_query(cx);
         self.remember_aliases(cx);
-        if let Err(error) = self.save() {
+        self.save()
+    }
+
+    pub fn save_on_close(&mut self, cx: &App) {
+        if let Err(error) = self.save_current(cx) {
             eprintln!("无法保存配置：{error}");
         }
     }
@@ -284,10 +285,14 @@ impl Launcher {
         cx.notify();
     }
 
-    pub fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn activate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.hidden = false;
         cx.activate(true);
         window.activate_window();
+    }
+
+    pub fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.activate(window, cx);
         if self.settings.is_none() {
             self.select_query(window, cx);
             self.schedule(Duration::ZERO, window, cx);
@@ -320,9 +325,7 @@ impl Launcher {
     }
 
     pub fn minimize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.remember_query(cx);
-        self.remember_aliases(cx);
-        if let Err(error) = self.save() {
+        if let Err(error) = self.save_current(cx) {
             self.report(error, true, cx);
         }
         self.hidden = true;

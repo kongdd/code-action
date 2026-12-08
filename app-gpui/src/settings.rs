@@ -4,6 +4,7 @@ use gpui::{
     Window, div, prelude::*, px,
 };
 use gpui_component::{
+    StyledExt as _,
     Disableable as _, Sizable as _,
     checkbox::Checkbox,
     input::{Input, InputEvent, InputState},
@@ -138,8 +139,7 @@ impl SettingsView {
         div()
             .flex_1()
             .min_h_0()
-            .flex()
-            .flex_col()
+            .v_flex()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
@@ -164,8 +164,7 @@ impl SettingsView {
 
     fn render_aliases(&self, colors: Palette) -> Div {
         div()
-            .flex()
-            .flex_col()
+            .v_flex()
             .gap(px(9.))
             .children(MODES.into_iter().zip(&self.aliases).map(|(mode, input)| {
                 form_row(mode_name(mode).1, Input::new(input).small()).text_color(colors.muted)
@@ -229,8 +228,7 @@ impl SettingsView {
         let mut fields = fields.collect::<Vec<_>>();
         fields.insert(FIELDS.len() - 1, form_row("打开目录", directory));
         div()
-            .flex()
-            .flex_col()
+            .v_flex()
             .gap(px(13.))
             .child(form_row(
                 "合并项目历史",
@@ -315,7 +313,6 @@ fn save_buttons(colors: Palette, cx: &mut Context<Launcher>) -> Div {
                     return;
                 }
                 this.toggle_settings(window, cx);
-                this.schedule(std::time::Duration::ZERO, window, cx);
                 this.report("设置已保存", false, cx);
             },
         )))
@@ -331,8 +328,7 @@ fn save_buttons(colors: Palette, cx: &mut Context<Launcher>) -> Div {
 fn render_index(launcher: &Launcher, nas_confirm: bool, colors: Palette, cx: &mut Context<Launcher>) -> Div {
     let actions = [("local", "更新本地索引"), ("nas", "更新 NAS 索引")];
     div()
-        .flex()
-        .flex_col()
+        .v_flex()
         .gap(px(10.))
         .child(div().flex().gap(px(10.)).children(actions.map(|(target, label)| {
             colors
@@ -355,32 +351,29 @@ fn render_index(launcher: &Launcher, nas_confirm: bool, colors: Palette, cx: &mu
         })))
         .when(nas_confirm, |panel| {
             panel.child(
-                div().flex().flex_col().gap_2().p_3().rounded_md()
+                div().v_flex().gap_2().p_3().rounded_md()
                     .border_1().border_color(colors.accent)
                     .child(format!(
                         "将使用 {} 中的数据库覆盖 ~/.config/fs/ 中的同名文件，并将搜索配置改为 {}。是否继续？",
                         launcher.store.settings.nas_database_dir,
                         launcher.store.settings.fs_search_config,
                     ))
-                    .child(div().flex().gap_2()
-                        .child(colors.button("nas-confirm", "确认覆盖并更新").on_click(
-                            cx.listener(|this, _, window, cx| {
-                                let confirmed = this.settings.as_mut().is_some_and(|view| {
-                                    std::mem::take(&mut view.nas_confirm)
-                                });
-                                if confirmed {
-                                    this.update_index("nas", window, cx);
-                                }
+                    .child(div().flex().gap_2().children(
+                        [("nas-confirm", "确认覆盖并更新", true), ("nas-cancel", "取消", false)]
+                            .map(|(id, label, confirm)| {
+                                colors.button(id, label).on_click(cx.listener(
+                                    move |this, _, window, cx| {
+                                        let Some(view) = &mut this.settings else { return };
+                                        let pending = std::mem::take(&mut view.nas_confirm);
+                                        if pending && confirm {
+                                            this.update_index("nas", window, cx);
+                                        } else {
+                                            cx.notify();
+                                        }
+                                    },
+                                ))
                             }),
-                        ))
-                        .child(colors.button("nas-cancel", "取消").on_click(
-                            cx.listener(|this, _, _, cx| {
-                                if let Some(view) = &mut this.settings {
-                                    view.nas_confirm = false;
-                                }
-                                cx.notify();
-                            }),
-                        ))),
+                    )),
             )
         })
         .child(colors.hint("NAS 更新使用基础设置中已保存的配置。"))

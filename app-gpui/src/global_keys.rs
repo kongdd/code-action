@@ -3,7 +3,7 @@ use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState, hotkey:
 use std::collections::{HashMap, HashSet};
 use tokio::{runtime::Handle, sync::mpsc::UnboundedSender};
 
-use crate::{desktop::Event, shortcuts::ACTIONS};
+use crate::{desktop::Event, shortcuts::action_label};
 
 #[derive(Clone)]
 struct Binding {
@@ -20,7 +20,7 @@ fn prepare(shortcuts: &[Shortcut]) -> Result<Vec<Binding>, String> {
             if shortcut.id.is_empty() || !ids.insert(&shortcut.id) {
                 return Err("快捷键标识缺失或重复".into());
             }
-            if !ACTIONS.iter().any(|(action, _)| *action == shortcut.action) {
+            if action_label(&shortcut.action).is_none() {
                 return Err(format!("不支持的快捷键动作：{}", shortcut.action));
             }
             let accelerator = shortcut.accelerator.trim();
@@ -161,7 +161,7 @@ async fn wayland_portal(
                     let mut activated = Box::pin(portal.receive_activated().await?);
                     let shortcuts: Vec<_> = bindings.iter().map(|binding| {
                         let shortcut = &binding.shortcut;
-                        let description = ACTIONS.iter().find(|(action, _)| *action == shortcut.action).map(|(_, label)| *label).unwrap_or("Code Action");
+                        let description = action_label(&shortcut.action).unwrap_or("Code Action");
                         NewShortcut::new(format!("code-action-{}", shortcut.id), description)
                             .preferred_trigger(portal_trigger(binding.key).as_deref())
                     }).collect();
