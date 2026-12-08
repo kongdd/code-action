@@ -16,6 +16,14 @@ on:
       - "Cargo.toml"
       - ".github/workflows/build-gpui.yml"
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        default: ""
+      version:
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -33,6 +41,15 @@ jobs:
         working-directory: app-gpui
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - name: Set package version
+        if: inputs.version != ''
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          python -c 'import os,pathlib,re; p=pathlib.Path("Cargo.toml"); s=p.read_text(); v=os.environ["VERSION"]; assert re.fullmatch(r"\d+\.\d+\.\d+", v); p.write_text(re.sub(r"(?m)^version = \"[^\"]+\"", "version = \"" + v + "\"", s, count=1))'
       - uses: dtolnay/rust-toolchain@stable
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
@@ -66,6 +83,17 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./packaging/windows.ps1
+      - name: Install WiX
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (!(Get-Command candle.exe -ErrorAction SilentlyContinue) -and !(Test-Path "${env:ProgramFiles(x86)}\WiX Toolset v3.14\bin\candle.exe")) {
+            choco install wixtoolset --version=3.14.1 -y --no-progress
+          }
+      - name: Package and verify MSI
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./packaging/msi.ps1
       - uses: actions/upload-artifact@v6
         with:
           name: code-action-gpui-${{ matrix.os }}

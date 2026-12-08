@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-binary=target/release/code-action-gpui
+binary=${GPUI_BINARY:-target/release/code-action-gpui}
 version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)
 test -x "$binary"
 mkdir -p dist
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 case "${1:-}" in
-  macos)
+  macos|macos-app)
     app="$stage/Code Action.app"
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
     install -m 755 "$binary" "$app/Contents/MacOS/code-action-gpui"
@@ -31,6 +31,12 @@ EOF
     plutil -lint "$app/Contents/Info.plist"
     codesign --force --sign - "$app"
     codesign --verify --deep --strict "$app"
+    if [[ "$1" == macos-app ]]; then
+      test -n "${2:-}" || { echo "macos-app requires destination" >&2; exit 2; }
+      ditto "$app" "$2"
+      codesign --verify --deep --strict "$2"
+      exit 0
+    fi
     ln -s /Applications "$stage/Applications"
     dmg="dist/code-action-gpui-macos-$(uname -m).dmg"
     hdiutil create -ov -volname "Code Action" -srcfolder "$stage" -format UDZO "$dmg"

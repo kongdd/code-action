@@ -275,6 +275,7 @@ impl Launcher {
             self.save_aliases(cx);
             self.settings = None;
             self.query.update(cx, |input, cx| input.focus(window, cx));
+            self.schedule(Duration::ZERO, window, cx);
         } else {
             let settings = SettingsView::new(&self.store.settings, window, cx);
             settings.focus.focus(window, cx);
@@ -288,8 +289,16 @@ impl Launcher {
         cx.activate(true);
         window.activate_window();
         if self.settings.is_none() {
-            self.query.update(cx, |input, cx| input.focus(window, cx));
+            self.select_query(window, cx);
+            self.schedule(Duration::ZERO, window, cx);
         }
+    }
+
+    pub fn select_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.query.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
     }
 
     pub fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {

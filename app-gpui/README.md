@@ -29,4 +29,4 @@ cargo run --manifest-path app-gpui/Cargo.toml
 - Linux 托盘要求桌面环境支持 StatusNotifierItem（GNOME 通常需 AppIndicator 扩展）。Wayland 全局快捷键要求桌面环境实现 `GlobalShortcuts` portal，组合键由系统授权；若不支持，仍可使用普通窗口。
 - macOS 支持剪切文件：在 Finder 中按 `⌥⌘V` 移动后，自动刷新受影响的 `fs` 索引条目。
 
-[三平台构建与测试](../.github/workflows/build-gpui.yml) 独立于 Tauri 版。Cargo.lock 不入库；CI 临时生成后以 `--locked` 完成 GPUI 测试和 release 构建，并上传原生安装包供验收（macOS DMG、Windows NSIS、Linux DEB）。正式 Release 工作流仍保留旧版，待 GPUI 安装包及实机验收后切换。
+[三平台构建与测试](../.github/workflows/build-gpui.yml) 独立于 Tauri 版。Cargo.lock 不入库；CI 临时生成后以 `--locked` 完成 GPUI 测试和 release 构建，并上传原生安装包供验收（macOS DMG、Windows NSIS、Linux DEB）。验收分支已接入 GPUI Release 工作流和 MSI 构建；合并后正式发布才会切换。根目录 `bash build.sh` 构建 GPUI，macOS 原子安装到 /Applications；旧版保留 `bash build-tauri.sh`。

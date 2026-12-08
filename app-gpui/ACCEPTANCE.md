@@ -19,4 +19,4 @@ CI 通过不代表已完成 GUI 验收；分别记录 macOS、Windows、Linux X1
 | config.json / CLI 互通 | 不覆盖旧预览配置；已有共享配置优先 |
 | 安装包安装、卸载、升级 | 正常启动，保留用户配置，不误删旧版 |
 
-正式替换 Release 工作流及删除 Tauri 必须在上述检查通过之后。
+补充：重新唤起自动全选关键词并刷新；远程 URI 解码仅用于显示；Unicode 高亮不破坏字符边界；MSI 安装及卸载；macOS build.sh 安装和升级。Release 工作流已在验收分支准备，合并与正式发布仍须等上述验收通过，不提前删除 Tauri。

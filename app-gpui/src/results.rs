@@ -71,7 +71,8 @@ impl Launcher {
     ) -> AnyElement {
         let item = &self.items[index];
         let pinned = self.store.preferences.favorites.contains(&item.path);
-        let title = if pinned { format!("★ {}", item.title) } else { item.title.clone() };
+        let title = display_path(&item.title, item.remote);
+        let title = if pinned { format!("★ {title}") } else { title };
         let shortcut = if index == self.selected {
             "↵".into()
         } else if index < 9 {
@@ -149,7 +150,7 @@ impl Launcher {
                             .truncate()
                             .text_size(px(12.5))
                             .text_color(colors.muted)
-                            .child(highlight(item.path.clone(), terms, colors.accent)),
+                            .child(highlight(display_path(&item.path, item.remote), terms, colors.accent)),
                     ),
             )
             .child(
@@ -217,11 +218,28 @@ fn item_icon(item: &Item) -> String {
     if icon_bytes(&icon).is_some() { icon } else { "file.svg".into() }
 }
 
+// Match decodeURIComponent's fallback for malformed escapes or invalid UTF-8.
+fn display_path(path: &str, remote: bool) -> String {
+    if !remote {
+        return path.to_owned();
+    }
+    let bytes = path.as_bytes();
+    for (i, byte) in bytes.iter().enumerate() {
+        if *byte == b'%' && !bytes.get(i + 1..i + 3)
+            .is_some_and(|pair| pair.iter().all(u8::is_ascii_hexdigit))
+        {
+            return path.to_owned();
+        }
+    }
+    percent_encoding::percent_decode_str(path).decode_utf8()
+        .map(|value| value.into_owned()).unwrap_or_else(|_| path.to_owned())
+}
+
 fn query_terms(query: &str) -> Vec<String> {
     query
         .split_whitespace()
         .filter_map(|word| {
-            let word = word.to_ascii_lowercase();
+            let word = word.to_lowercase();
             let term = match word.split_once(':') {
                 Some(("path" | "name" | "ext", value)) => value,
                 _ => &word,
@@ -233,11 +251,23 @@ fn query_terms(query: &str) -> Vec<String> {
 }
 
 fn highlight_ranges(text: &str, terms: &[String]) -> Vec<Range<usize>> {
-    let lower = text.to_ascii_lowercase();
-    let mut hits: Vec<_> = terms
-        .iter()
-        .flat_map(|word| lower.match_indices(word).map(move |(pos, _)| pos..pos + word.len()))
-        .collect();
+    // Lowercase Unicode may expand a character (e.g. İ); retain a mapping
+    // from folded UTF-8 bytes to original character boundaries for StyledText.
+    let mut lower = String::new();
+    let mut origin = Vec::new();
+    for (start, ch) in text.char_indices() {
+        let folded: String = ch.to_lowercase().collect();
+        origin.extend(std::iter::repeat_n(start..start + ch.len_utf8(), folded.len()));
+        lower.push_str(&folded);
+    }
+    let mut hits = Vec::new();
+    for term in terms {
+        if term.is_empty() { continue; }
+        for (pos, matched) in lower.match_indices(term) {
+            let end = pos + matched.len() - 1;
+            hits.push(origin[pos].start..origin[end].end);
+        }
+    }
     hits.sort_unstable_by_key(|hit| hit.start);
     let mut merged: Vec<Range<usize>> = Vec::new();
     for hit in hits {
@@ -288,6 +318,23 @@ mod tests {
         assert!(!has_remove(Mode::Fs));
         assert!(item_menu(Mode::Vscode, &item, true).iter()
             .any(|(label, _)| *label == "取消置顶"));
+    }
+
+    #[test]
+    fn remote_paths_decode_for_display_only() {
+        assert_eq!(display_path("ssh://host/a%20b/%E8%AE%BA%E6%96%87", true), "ssh://host/a b/论文");
+        assert_eq!(display_path("ssh://host/%FF", true), "ssh://host/%FF");
+        assert_eq!(display_path("ssh://host/a%20b%Z", true), "ssh://host/a%20b%Z");
+        assert_eq!(display_path("/tmp/a%20b", false), "/tmp/a%20b");
+    }
+
+    #[test]
+    fn unicode_case_highlights_keep_original_boundaries() {
+        let text = "ÄPFEL İSTANBUL ÉCOLE";
+        let terms = query_terms("äpfel i̇stanbul école");
+        let hits: Vec<_> = highlight_ranges(text, &terms)
+            .into_iter().map(|range| &text[range]).collect();
+        assert_eq!(hits, ["ÄPFEL", "İSTANBUL", "ÉCOLE"]);
     }
 
     #[test]

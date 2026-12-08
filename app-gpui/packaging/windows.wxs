@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="Code Action GPUI" Language="1033" Version="$(var.Version)" Manufacturer="kongdd" UpgradeCode="B424BD55-AFEB-49B1-AAC2-6585E09C6700">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64"/>
+    <MajorUpgrade DowngradeErrorMessage="A newer Code Action GPUI version is installed."/>
+    <MediaTemplate EmbedCab="yes"/>
+    <Icon Id="AppIcon" SourceFile="..\app\src-tauri\icons\icon.ico"/>
+    <Property Id="ARPPRODUCTICON" Value="AppIcon"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLFOLDER" Name="Code Action GPUI">
+          <Component Id="Executable" Guid="*" Win64="yes">
+            <File Id="AppExe" Source="target\release\code-action-gpui.exe" KeyPath="yes"/>
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Component Id="StartMenu" Guid="74A47280-4E21-41C5-A4A9-94D9EE49A7FB" Win64="yes">
+          <Shortcut Id="AppShortcut" Name="Code Action GPUI" Target="[INSTALLFOLDER]code-action-gpui.exe" WorkingDirectory="INSTALLFOLDER" Icon="AppIcon"/>
+          <RegistryValue Root="HKLM" Key="Software\kongdd\CodeActionGPUI" Name="MsiInstalled" Type="integer" Value="1" KeyPath="yes"/>
+        </Component>
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Title="Code Action" Level="1">
+      <ComponentRef Id="Executable"/>
+      <ComponentRef Id="StartMenu"/>
+    </Feature>
+  </Product>
+</Wix>

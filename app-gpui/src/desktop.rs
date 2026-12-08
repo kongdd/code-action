@@ -176,6 +176,7 @@ fn trigger(
     {
         this.show(window, cx);
         this.change_mode(mode, window, cx);
+        this.select_query(window, cx);
         this.auto_copy = shortcut.auto_copy;
     }
 }
