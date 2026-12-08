@@ -83,7 +83,10 @@ jobs:
         run: |
           set -euo pipefail
           app='/Applications/Code Action.app'
-          test ! -e "$app" && test ! -L "$app"
+          if [[ -e "$app" || -L "$app" ]]; then
+            echo "Refusing to overwrite an existing application in acceptance runner"
+            exit 1
+          fi
           trap 'rm -rf "$app"' EXIT
           bash ../build.sh
           test -x "$app/Contents/MacOS/code-action-gpui"
