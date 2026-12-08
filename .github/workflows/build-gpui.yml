@@ -7,6 +7,7 @@ on:
       - "app/icon/**"
       - "crates/core/**"
       - "Cargo.toml"
+      - "build.sh"
       - ".github/workflows/build-gpui.yml"
   pull_request:
     paths:
@@ -14,6 +15,7 @@ on:
       - "app/icon/**"
       - "crates/core/**"
       - "Cargo.toml"
+      - "build.sh"
       - ".github/workflows/build-gpui.yml"
   workflow_dispatch:
   workflow_call:
@@ -75,6 +77,33 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: bash packaging/package.sh linux
+      - name: Verify local macOS build.sh install and upgrade
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          app='/Applications/Code Action.app'
+          test ! -e "$app" && test ! -L "$app"
+          trap 'rm -rf "$app"' EXIT
+          bash ../build.sh
+          test -x "$app/Contents/MacOS/code-action-gpui"
+          codesign --verify --deep --strict "$app"
+          touch "$app/Contents/Resources/acceptance-old"
+          bash ../build.sh
+          test ! -e "$app/Contents/Resources/acceptance-old"
+          test -x "$app/Contents/MacOS/code-action-gpui"
+          codesign --verify --deep --strict "$app"
+      - name: Verify Linux DEB install and uninstall
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends "./dist/code-action-gpui-linux-$(dpkg --print-architecture).deb"
+          test -x /usr/bin/code-action-gpui
+          test -f /usr/share/applications/code-action-gpui.desktop
+          sudo apt-get remove -y code-action-gpui
+          test ! -e /usr/bin/code-action-gpui
+          test ! -e /usr/share/applications/code-action-gpui.desktop
       - name: Install NSIS
         if: runner.os == 'Windows'
         shell: pwsh
