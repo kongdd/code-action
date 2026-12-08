@@ -27,7 +27,7 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: app-gpui
@@ -50,10 +50,24 @@ jobs:
         run: cargo test --manifest-path ../Cargo.toml -p code-action-core -p code-action-cli
       - name: Build release executable
         run: cargo build --locked --release
+      - name: Package macOS application
+        if: runner.os == 'macOS'
+        shell: bash
+        run: bash packaging/package.sh macos
+      - name: Package Linux application
+        if: runner.os == 'Linux'
+        shell: bash
+        run: bash packaging/package.sh linux
+      - name: Install NSIS
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install nsis -y --no-progress
+      - name: Package Windows application
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./packaging/windows.ps1
       - uses: actions/upload-artifact@v6
         with:
           name: code-action-gpui-${{ matrix.os }}
-          path: |
-            app-gpui/target/release/code-action-gpui
-            app-gpui/target/release/code-action-gpui.exe
+          path: app-gpui/dist/*
           if-no-files-found: error

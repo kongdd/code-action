@@ -35,11 +35,19 @@ fn placeholder(mode: Mode) -> &'static str {
 }
 
 fn load_config() -> Result<Storage, String> {
-    let legacy = store::config_path().ok_or("无法定位配置目录")?;
-    let path = legacy.with_file_name("config-gpui.json");
-    let mut storage = Storage::load(path.clone())?;
-    if !path.try_exists().map_err(|e| e.to_string())? {
-        storage.data = Storage::load(legacy)?.data;
+    let path = store::config_path().ok_or("无法定位配置目录")?;
+    load_shared_config(path)
+}
+
+// Canonical configuration wins when both files exist. Never overwrite an existing
+// CLI/Tauri config or delete the preview file. Migrate only if canonical is absent.
+fn load_shared_config(path: std::path::PathBuf) -> Result<Storage, String> {
+    let preview = path.with_file_name("config-gpui.json");
+    let exists = path.try_exists().map_err(|e| e.to_string())?;
+    let mut storage = Storage::load(path)?;
+    if !exists && preview.try_exists().map_err(|e| e.to_string())? {
+        let data = Storage::load(preview)?.data;
+        storage.save(data)?;
     }
     Ok(storage)
 }
@@ -539,5 +547,39 @@ impl Launcher {
         })
         .detach();
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod config_tests {
+    use super::*;
+
+    #[test]
+    fn preview_migrates_only_when_shared_config_is_absent() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        let preview = dir.path().join("config-gpui.json");
+        let mut old = Storage::load(preview.clone()).unwrap();
+        old.data.preferences.favorites.push("preview".into());
+        old.save(old.data.clone()).unwrap();
+        let mut shared = load_shared_config(path.clone()).unwrap();
+        assert_eq!(shared.data.preferences.favorites, ["preview"]);
+        assert!(preview.exists());
+        shared.data.preferences.favorites = vec!["canonical".into()];
+        shared.save(shared.data.clone()).unwrap();
+        assert_eq!(load_shared_config(path).unwrap().data.preferences.favorites, ["canonical"]);
+        assert_eq!(Storage::load(preview).unwrap().data.preferences.favorites, ["preview"]);
+    }
+
+    #[test]
+    fn corrupt_shared_config_is_not_replaced_by_preview() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        let preview = dir.path().join("config-gpui.json");
+        std::fs::write(&path, b"broken").unwrap();
+        let mut old = Storage::load(preview).unwrap();
+        old.save(old.data.clone()).unwrap();
+        assert!(load_shared_config(path.clone()).is_err());
+        assert_eq!(std::fs::read(path).unwrap(), b"broken");
     }
 }

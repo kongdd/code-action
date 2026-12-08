@@ -4,7 +4,7 @@
 
 不必记住项目放在哪，也不必在文件夹之间来回翻找。唤起搜索，输入关键词，回车继续工作。
 
-[独立桌面版](app/README.md) · [反馈问题](https://github.com/kongdd/utools-vscode/issues) · [开发与构建](docs/development.md)
+[GPUI 桌面版验收](app-gpui/README.md) · [Tauri 稳定版](app/README.md) · [反馈问题](https://github.com/kongdd/utools-vscode/issues) · [开发与构建](docs/development.md)
 
 ## 少找目录，多写代码
 

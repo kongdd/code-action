@@ -3,6 +3,7 @@
 mod desktop;
 mod global_keys;
 mod icons;
+mod instance;
 mod launcher;
 mod results;
 mod settings;
@@ -17,6 +18,11 @@ use tokio::runtime::Runtime;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let runtime = Runtime::new()?;
     let handle = runtime.handle().clone();
+    let config = code_action_core::store::config_path().ok_or("无法定位配置目录")?;
+    let Some((instance, wakeups)) = instance::Instance::start(&config, &handle)? else {
+        return Ok(());
+    };
+    let mut startup = Some((instance, wakeups));
     gpui_platform::application().with_assets(icons::Icons).run(move |cx: &mut App| {
         gpui_component::init(cx);
         shortcuts::bind_keys(cx);
@@ -37,7 +43,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             },
             |window, cx| {
                 let launcher = cx.new(|cx| launcher::Launcher::new(handle.clone(), window, cx));
-                desktop::init(&launcher, &handle, window, cx);
+                let (instance, wakeups) = startup.take().expect("one launcher window");
+                desktop::init(&launcher, &handle, window, instance, wakeups, cx);
                 cx.new(|cx| Root::new(launcher, window, cx))
             },
         ) {
