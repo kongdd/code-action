@@ -50,7 +50,18 @@ pub fn bind_keys(cx: &mut App) {
     use SearchKey::*;
     // Scope these bindings to the search input, leaving settings and IME editing alone.
     let context = Some("CodeActionSearch > Input");
-    let primary = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
+    // GPUI key bindings require static string literals.
+    let (pin, numbers) = if cfg!(target_os = "macos") {
+        (
+            "cmd-enter",
+            ["cmd-1", "cmd-2", "cmd-3", "cmd-4", "cmd-5", "cmd-6", "cmd-7", "cmd-8", "cmd-9"],
+        )
+    } else {
+        (
+            "ctrl-enter",
+            ["ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5", "ctrl-6", "ctrl-7", "ctrl-8", "ctrl-9"],
+        )
+    };
     cx.bind_keys(
         [
             KeyBinding::new("up", Move(-1), context),
@@ -58,12 +69,12 @@ pub fn bind_keys(cx: &mut App) {
             KeyBinding::new("pageup", Move(-10), context),
             KeyBinding::new("pagedown", Move(10), context),
             KeyBinding::new("enter", Open, context),
-            KeyBinding::new(&format!("{primary}-enter"), Pin, context),
+            KeyBinding::new(pin, Pin, context),
             KeyBinding::new("escape", Minimize, context),
         ]
         .into_iter()
-        .chain((0..9).map(|i| {
-            KeyBinding::new(&format!("{primary}-{}", i + 1), OpenRow(i), context)
+        .chain(numbers.into_iter().enumerate().map(|(i, key)| {
+            KeyBinding::new(key, OpenRow(i), context)
         })),
     );
 }
