@@ -1,0 +1,50 @@
+mod desktop;
+mod global_keys;
+mod icons;
+mod launcher;
+mod results;
+mod settings;
+mod shortcuts;
+mod tray;
+mod ui;
+
+use gpui::{App, AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
+use gpui_component::Root;
+use tokio::runtime::Runtime;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let runtime = Runtime::new()?;
+    let handle = runtime.handle().clone();
+    gpui_platform::application().with_assets(icons::Icons).run(move |cx: &mut App| {
+        gpui_component::init(cx);
+        shortcuts::bind_keys(cx);
+        let bounds = Bounds::centered(None, size(px(900.), px(620.)), cx);
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+        match cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(600.), px(360.))),
+                titlebar: None,
+                app_id: Some(desktop::APP_ID.into()),
+                ..Default::default()
+            },
+            |window, cx| {
+                let launcher = cx.new(|cx| launcher::Launcher::new(handle.clone(), window, cx));
+                desktop::init(&launcher, &handle, window, cx);
+                cx.new(|cx| Root::new(launcher, window, cx))
+            },
+        ) {
+            Ok(_) => cx.activate(true),
+            Err(error) => {
+                eprintln!("无法创建 Code Action 窗口：{error}");
+                cx.quit();
+            }
+        }
+    });
+    Ok(())
+}

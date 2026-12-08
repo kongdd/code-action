@@ -33,3 +33,4 @@ images/*
 !/app/tests/**
 
 target
+*lock*

@@ -1,0 +1,45 @@
+name: GPUI desktop build
+
+on:
+  push:
+    paths:
+      - "app-gpui/**"
+      - "app/icon/**"
+      - "crates/core/**"
+      - "Cargo.toml"
+      - ".github/workflows/build-gpui.yml"
+  pull_request:
+    paths:
+      - "app-gpui/**"
+      - "app/icon/**"
+      - "crates/core/**"
+      - "Cargo.toml"
+      - ".github/workflows/build-gpui.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: app-gpui
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libfontconfig1-dev libwayland-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev
+      - run: cargo test --locked
+      - run: cargo build --locked
