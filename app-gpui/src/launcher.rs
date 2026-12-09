@@ -6,7 +6,7 @@ use code_action_core::{
 };
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, Entity, ScrollStrategy, Task,
-    UniformListScrollHandle, Window,
+    UniformListScrollHandle, Window, Point, Pixels,
 };
 use gpui_component::input::{InputEvent, InputState};
 use std::{collections::VecDeque, sync::Arc, time::Duration};
@@ -34,12 +34,15 @@ fn placeholder(mode: Mode) -> &'static str {
     }
 }
 
-fn load_config() -> Result<Storage, String> {
-    let legacy = store::config_path().ok_or("无法定位配置目录")?;
-    let path = legacy.with_file_name("config-gpui.json");
-    let mut storage = Storage::load(path.clone())?;
-    if !path.try_exists().map_err(|e| e.to_string())? {
-        storage.data = Storage::load(legacy)?.data;
+// Canonical configuration wins when both files exist. Never overwrite an existing
+// CLI/Tauri config or delete the preview file. Migrate only if canonical is absent.
+fn load_shared_config(path: std::path::PathBuf) -> Result<Storage, String> {
+    let preview = path.with_file_name("config-gpui.json");
+    let exists = path.try_exists().map_err(|e| e.to_string())?;
+    let mut storage = Storage::load(path)?;
+    if !exists && preview.try_exists().map_err(|e| e.to_string())? {
+        let data = Storage::load(preview)?.data;
+        storage.save(data)?;
     }
     Ok(storage)
 }
@@ -64,10 +67,12 @@ pub struct Launcher {
     pub query: Entity<InputState>,
     pub items: Vec<Item>,
     pub selected: usize,
+    pub(crate) pointer_position: Option<Point<Pixels>>,
     pub scroll: UniformListScrollHandle,
     pub loading: bool,
     search: Option<(Task<()>, oneshot::Sender<()>)>,
     opening: bool,
+    preference_save: Option<Task<()>>,
     hidden: bool,
     pub cut_path: Option<String>,
     #[cfg(target_os = "macos")]
@@ -85,7 +90,9 @@ pub struct Launcher {
 
 impl Launcher {
     pub fn new(runtime: Handle, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let storage = load_config();
+        let storage = store::config_path()
+            .ok_or_else(|| "无法定位配置目录".to_owned())
+            .and_then(load_shared_config);
         let notice = storage.as_ref().err().map(|error| (error.clone(), true));
         let store = storage.as_ref().map(|storage| storage.data.clone()).unwrap_or_default();
         let mode = MODES
@@ -101,6 +108,7 @@ impl Launcher {
         cx.subscribe_in(&query, window, |this, _, event, window, cx| {
             if matches!(event, InputEvent::Change) && this.remember_query(cx) {
                 this.schedule(Duration::from_millis(180), window, cx);
+                this.schedule_preference_save(cx);
             }
         })
         .detach();
@@ -132,10 +140,12 @@ impl Launcher {
             query,
             items: Vec::new(),
             selected: 0,
+            pointer_position: None,
             scroll: UniformListScrollHandle::new(),
             loading: false,
             search: None,
             opening: false,
+            preference_save: None,
             hidden: false,
             cut_path: None,
             #[cfg(target_os = "macos")]
@@ -166,15 +176,31 @@ impl Launcher {
         true
     }
 
+    fn schedule_preference_save(&mut self, cx: &mut Context<Self>) {
+        let timer = cx.background_executor().timer(Duration::from_millis(400));
+        self.preference_save = Some(cx.spawn(async move |entity, cx| {
+            timer.await;
+            let _ = entity.update(cx, |this, cx| {
+                if let Err(error) = this.save() {
+                    this.report(error, true, cx);
+                }
+            });
+        }));
+    }
+
     pub fn save(&mut self) -> Result<(), String> {
         self.store.preferences.mode = mode_name(self.mode).0.into();
         self.storage.as_mut().map_err(|error| error.clone())?.save(self.store.clone())
     }
 
-    pub fn save_on_close(&mut self, cx: &App) {
+    fn save_current(&mut self, cx: &App) -> Result<(), String> {
         self.remember_query(cx);
         self.remember_aliases(cx);
-        if let Err(error) = self.save() {
+        self.save()
+    }
+
+    pub fn save_on_close(&mut self, cx: &App) {
+        if let Err(error) = self.save_current(cx) {
             eprintln!("无法保存配置：{error}");
         }
     }
@@ -206,6 +232,7 @@ impl Launcher {
             input.focus(window, cx);
         });
         self.schedule(Duration::ZERO, window, cx);
+        self.schedule_preference_save(cx);
     }
 
     pub fn schedule(&mut self, delay: Duration, window: &Window, cx: &mut Context<Self>) {
@@ -249,6 +276,7 @@ impl Launcher {
             self.save_aliases(cx);
             self.settings = None;
             self.query.update(cx, |input, cx| input.focus(window, cx));
+            self.schedule(Duration::ZERO, window, cx);
         } else {
             let settings = SettingsView::new(&self.store.settings, window, cx);
             settings.focus.focus(window, cx);
@@ -257,13 +285,25 @@ impl Launcher {
         cx.notify();
     }
 
-    pub fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn activate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.hidden = false;
         cx.activate(true);
         window.activate_window();
+    }
+
+    pub fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.activate(window, cx);
         if self.settings.is_none() {
-            self.query.update(cx, |input, cx| input.focus(window, cx));
+            self.select_query(window, cx);
+            self.schedule(Duration::ZERO, window, cx);
         }
+    }
+
+    pub fn select_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.query.update(cx, |input, cx| {
+            input.focus(window, cx);
+            input.select_all(window, cx);
+        });
     }
 
     pub fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -285,9 +325,7 @@ impl Launcher {
     }
 
     pub fn minimize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.remember_query(cx);
-        self.remember_aliases(cx);
-        if let Err(error) = self.save() {
+        if let Err(error) = self.save_current(cx) {
             self.report(error, true, cx);
         }
         self.hidden = true;
@@ -362,7 +400,7 @@ impl Launcher {
                             }
                             Ok(_) => {
                                 this.sync_cut_path(cx);
-                                this.report("已复制文件", false, cx);
+                                this.report(if cfg!(target_os = "macos") { "已复制 · Finder ⌘V" } else { "已复制文件" }, false, cx);
                             }
                             Err(error) => this.report(error, true, cx),
                         })
@@ -391,7 +429,7 @@ impl Launcher {
             Err(error) => return self.report(error, true, cx),
         };
         self.sync_cut_path(cx);
-        self.report("已剪切；在 Finder 中按 ⌥⌘V 移动", false, cx);
+        self.report("已剪切 · Finder ⌥⌘V · Explorer P / ⌘V · 仅刷新本地索引", false, cx);
         let settings = self.store.settings.clone();
         let lock = self.index_lock.clone();
         let job = self.runtime.spawn(async move {
@@ -521,5 +559,39 @@ impl Launcher {
         })
         .detach();
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod config_tests {
+    use super::*;
+
+    #[test]
+    fn preview_migrates_only_when_shared_config_is_absent() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        let preview = dir.path().join("config-gpui.json");
+        let mut old = Storage::load(preview.clone()).unwrap();
+        old.data.preferences.favorites.push("preview".into());
+        old.save(old.data.clone()).unwrap();
+        let mut shared = load_shared_config(path.clone()).unwrap();
+        assert_eq!(shared.data.preferences.favorites, ["preview"]);
+        assert!(preview.exists());
+        shared.data.preferences.favorites = vec!["canonical".into()];
+        shared.save(shared.data.clone()).unwrap();
+        assert_eq!(load_shared_config(path).unwrap().data.preferences.favorites, ["canonical"]);
+        assert_eq!(Storage::load(preview).unwrap().data.preferences.favorites, ["preview"]);
+    }
+
+    #[test]
+    fn corrupt_shared_config_is_not_replaced_by_preview() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        let preview = dir.path().join("config-gpui.json");
+        std::fs::write(&path, b"broken").unwrap();
+        let mut old = Storage::load(preview).unwrap();
+        old.save(old.data.clone()).unwrap();
+        assert!(load_shared_config(path.clone()).is_err());
+        assert_eq!(std::fs::read(path).unwrap(), b"broken");
     }
 }

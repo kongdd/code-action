@@ -7,6 +7,7 @@ on:
       - "app/icon/**"
       - "crates/core/**"
       - "Cargo.toml"
+      - "build.sh"
       - ".github/workflows/build-gpui.yml"
   pull_request:
     paths:
@@ -14,8 +15,17 @@ on:
       - "app/icon/**"
       - "crates/core/**"
       - "Cargo.toml"
+      - "build.sh"
       - ".github/workflows/build-gpui.yml"
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        default: ""
+      version:
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -27,12 +37,21 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: app-gpui
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - name: Set package version
+        if: inputs.version != ''
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          python -c 'import os,pathlib,re; p=pathlib.Path("Cargo.toml"); s=p.read_text(); v=os.environ["VERSION"]; assert re.fullmatch(r"\d+\.\d+\.\d+", v); p.write_text(re.sub(r"(?m)^version = \"[^\"]+\"", "version = \"" + v + "\"", s, count=1))'
       - uses: dtolnay/rust-toolchain@stable
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
@@ -41,5 +60,74 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config libfontconfig1-dev libwayland-dev \
             libxkbcommon-dev libxkbcommon-x11-dev
-      - run: cargo test --locked
-      - run: cargo build --locked
+      # Lockfile stays local to the runner; both commands use the same resolution.
+      - name: Resolve dependencies
+        run: cargo generate-lockfile
+      - name: Test GPUI
+        run: cargo test --locked
+      - name: Test shared core and CLI
+        run: cargo test --manifest-path ../Cargo.toml -p code-action-core -p code-action-cli
+      - name: Build release executable
+        run: cargo build --locked --release
+      - name: Package macOS application
+        if: runner.os == 'macOS'
+        shell: bash
+        run: bash packaging/package.sh macos
+      - name: Package Linux application
+        if: runner.os == 'Linux'
+        shell: bash
+        run: bash packaging/package.sh linux
+      - name: Verify local macOS build.sh install and upgrade
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          app='/Applications/Code Action.app'
+          if [[ -e "$app" || -L "$app" ]]; then
+            echo "Refusing to overwrite an existing application in acceptance runner"
+            exit 1
+          fi
+          trap 'rm -rf "$app"' EXIT
+          bash ../build.sh
+          test -x "$app/Contents/MacOS/code-action-gpui"
+          codesign --verify --deep --strict "$app"
+          touch "$app/Contents/Resources/acceptance-old"
+          bash ../build.sh
+          test ! -e "$app/Contents/Resources/acceptance-old"
+          test -x "$app/Contents/MacOS/code-action-gpui"
+          codesign --verify --deep --strict "$app"
+      - name: Verify Linux DEB install and uninstall
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends "./dist/code-action-gpui-linux-$(dpkg --print-architecture).deb"
+          test -x /usr/bin/code-action-gpui
+          test -f /usr/share/applications/code-action-gpui.desktop
+          sudo apt-get remove -y code-action-gpui
+          test ! -e /usr/bin/code-action-gpui
+          test ! -e /usr/share/applications/code-action-gpui.desktop
+      - name: Install NSIS
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install nsis -y --no-progress
+      - name: Package Windows application
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./packaging/windows.ps1
+      - name: Install WiX
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (!(Get-Command candle.exe -ErrorAction SilentlyContinue) -and !(Test-Path "${env:ProgramFiles(x86)}\WiX Toolset v3.14\bin\candle.exe")) {
+            choco install wixtoolset --version=3.14.1 -y --no-progress
+          }
+      - name: Package and verify MSI
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./packaging/msi.ps1
+      - uses: actions/upload-artifact@v6
+        with:
+          name: code-action-gpui-${{ matrix.os }}
+          path: app-gpui/dist/*
+          if-no-files-found: error

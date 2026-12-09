@@ -22,17 +22,33 @@ pub enum Event {
     TrayReady(Result<tray::Tray, String>),
 }
 
-pub const APP_ID: &str = "io.github.kongdd.code-action-gpui";
+pub const APP_ID: &str = code_action_core::store::APP_ID;
 
 struct Desktop {
     tray: Option<tray::Tray>,
     keys: GlobalKeys,
+    instance: Option<crate::instance::Instance>,
 }
 
 impl Global for Desktop {}
 
-pub fn init(view: &Entity<Launcher>, runtime: &Handle, window: &Window, cx: &mut App) {
+pub fn init(
+    view: &Entity<Launcher>,
+    runtime: &Handle,
+    window: &Window,
+    instance: crate::instance::Instance,
+    mut wakeups: mpsc::UnboundedReceiver<()>,
+    cx: &mut App,
+) {
     let (send, mut events) = mpsc::unbounded_channel();
+    let wake_sender = send.clone();
+    runtime.spawn(async move {
+        while wakeups.recv().await.is_some() {
+            if wake_sender.send(Event::Tray(Command::Show)).is_err() {
+                break;
+            }
+        }
+    });
     let keys = GlobalKeys::new(runtime, cx.compositor_name() == "Wayland", send.clone());
     #[cfg(not(target_os = "linux"))]
     let tray = match tray::start(send) {
@@ -54,7 +70,7 @@ pub fn init(view: &Entity<Launcher>, runtime: &Handle, window: &Window, cx: &mut
     if tray.is_some() {
         cx.set_activation_policy(gpui::ActivationPolicy::Accessory);
     }
-    cx.set_global(Desktop { tray, keys });
+    cx.set_global(Desktop { tray, keys, instance: Some(instance) });
     view.update(cx, |this, cx| {
         let result = configure(&this.store.settings.shortcuts, cx);
         this.shortcut_status = status(result);
@@ -106,6 +122,8 @@ fn dispatch(event: Event, this: &mut Launcher, window: &mut Window, cx: &mut Con
         }
         Event::Tray(Command::Restart) => {
             this.save_on_close(cx);
+            // Release the instance guard before starting the replacement process.
+            cx.global_mut::<Desktop>().instance.take();
             cx.restart();
         }
         Event::Tray(Command::Quit) => {
@@ -156,8 +174,9 @@ fn trigger(
     }
     if let Some(mode) = MODES.into_iter().find(|mode: &Mode| mode_name(*mode).0 == shortcut.action)
     {
-        this.show(window, cx);
+        this.activate(window, cx);
         this.change_mode(mode, window, cx);
+        this.select_query(window, cx);
         this.auto_copy = shortcut.auto_copy;
     }
 }
