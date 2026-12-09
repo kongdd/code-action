@@ -4,8 +4,7 @@ use gpui::{
     Window, div, prelude::*, px,
 };
 use gpui_component::{
-    StyledExt as _,
-    Disableable as _, Sizable as _,
+    Disableable as _, Sizable as _, StyledExt as _, WindowExt as _,
     checkbox::Checkbox,
     input::{Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
@@ -70,7 +69,6 @@ pub struct SettingsView {
     alias_save: Option<Task<()>>,
     merge_history: bool,
     directory_opener: DirectoryOpener,
-    nas_confirm: bool,
 }
 
 impl SettingsView {
@@ -102,7 +100,6 @@ impl SettingsView {
             alias_save: None,
             merge_history: settings.merge_history,
             directory_opener: settings.directory_opener,
-            nas_confirm: false,
         }
     }
 
@@ -123,7 +120,6 @@ impl SettingsView {
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     if let Some(settings) = &mut this.settings {
                                         settings.tab = tab;
-                                        settings.nas_confirm = false;
                                     }
                                     cx.notify();
                                 })),
@@ -134,7 +130,7 @@ impl SettingsView {
             Tab::Shortcuts => self.shortcuts.render(launcher, colors, cx),
             Tab::Aliases => self.render_aliases(colors),
             Tab::General => self.general(colors, cx),
-            Tab::Index => render_index(launcher, self.nas_confirm, colors, cx),
+            Tab::Index => render_index(launcher, colors, cx),
         };
         div()
             .flex_1()
@@ -325,7 +321,33 @@ fn save_buttons(colors: Palette, cx: &mut Context<Launcher>) -> Div {
         )
 }
 
-fn render_index(launcher: &Launcher, nas_confirm: bool, colors: Palette, cx: &mut Context<Launcher>) -> Div {
+fn confirm_nas_update(this: &Launcher, window: &mut Window, cx: &mut Context<Launcher>) {
+    let settings = &this.store.settings;
+    let detail = format!(
+        "将使用 {} 中的数据库覆盖 ~/.config/fs/ 中的同名文件，并将搜索配置改为 {}。",
+        settings.nas_database_dir, settings.fs_search_config,
+    );
+    let launcher = cx.weak_entity();
+    window.open_alert_dialog(cx, move |dialog, _, _| {
+        let launcher = launcher.clone();
+        dialog
+            .confirm()
+            .title("从 NAS 更新索引？")
+            .description(detail.clone())
+            .ok_text("确认覆盖并更新")
+            .cancel_text("取消")
+            .on_ok(move |_, window, cx| {
+                let _ = launcher.update(cx, |this, cx| {
+                    if this.settings.as_ref().is_some_and(|view| view.tab == Tab::Index) {
+                        this.update_index("nas", window, cx);
+                    }
+                });
+                true
+            })
+    });
+}
+
+fn render_index(launcher: &Launcher, colors: Palette, cx: &mut Context<Launcher>) -> Div {
     let actions = [("local", "更新本地索引"), ("nas", "更新 NAS 索引")];
     div()
         .v_flex()
@@ -337,45 +359,15 @@ fn render_index(launcher: &Launcher, nas_confirm: bool, colors: Palette, cx: &mu
                 .border_1()
                 .border_color(colors.accent)
                 .text_color(colors.accent)
-                .disabled(launcher.updating || nas_confirm)
+                .disabled(launcher.updating)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     if target == "nas" {
-                        if let Some(view) = &mut this.settings {
-                            view.nas_confirm = true;
-                        }
-                        cx.notify();
+                        confirm_nas_update(this, window, cx);
                     } else {
                         this.update_index(target, window, cx);
                     }
                 }))
         })))
-        .when(nas_confirm, |panel| {
-            panel.child(
-                div().v_flex().gap_2().p_3().rounded_md()
-                    .border_1().border_color(colors.accent)
-                    .child(format!(
-                        "将使用 {} 中的数据库覆盖 ~/.config/fs/ 中的同名文件，并将搜索配置改为 {}。是否继续？",
-                        launcher.store.settings.nas_database_dir,
-                        launcher.store.settings.fs_search_config,
-                    ))
-                    .child(div().flex().gap_2().children(
-                        [("nas-confirm", "确认覆盖并更新", true), ("nas-cancel", "取消", false)]
-                            .map(|(id, label, confirm)| {
-                                colors.button(id, label).on_click(cx.listener(
-                                    move |this, _, window, cx| {
-                                        let Some(view) = &mut this.settings else { return };
-                                        let pending = std::mem::take(&mut view.nas_confirm);
-                                        if pending && confirm {
-                                            this.update_index("nas", window, cx);
-                                        } else {
-                                            cx.notify();
-                                        }
-                                    },
-                                ))
-                            }),
-                    )),
-            )
-        })
         .child(colors.hint("NAS 更新使用基础设置中已保存的配置。"))
         .child(colors.hint(launcher.index_status.clone()))
         .child(

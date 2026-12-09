@@ -13,7 +13,7 @@ use std::{ops::Range, path::Path};
 use crate::{icons::icon_bytes, ui::Palette};
 use crate::{
     launcher::{ItemCommand, Launcher},
-    shortcuts::{NUMBER_KEYS, PRIMARY},
+    shortcuts::{NUMBER_KEY_COUNT, PRIMARY},
 };
 
 const ROW_HEIGHT: Pixels = px(52.);
@@ -42,7 +42,7 @@ fn whole_scroll_rows(delta: ScrollDelta, remainder: &mut Pixels) -> isize {
 fn visible_shortcut_rows(top: Pixels, height: Pixels, count: usize) -> Range<usize> {
     let end = (((top + height) / ROW_HEIGHT).floor() as usize).min(count);
     let start = ((top / ROW_HEIGHT).ceil() as usize).min(end);
-    start..end.min(start + NUMBER_KEYS.len())
+    start..end.min(start + NUMBER_KEY_COUNT)
 }
 
 impl Launcher {

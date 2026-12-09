@@ -1,8 +1,8 @@
 use code_action_core::{actions::Action, store::Shortcut};
 use global_hotkey::hotkey::HotKey;
 use gpui::{
-    App, Context, Div, FocusHandle, KeyBinding, KeyDownEvent, Keystroke, Window, div, prelude::*,
-    px, rgb,
+    App, Context, Div, FocusHandle, KeyBinding, KeyBindingContextPredicate, KeyDownEvent,
+    Keystroke, Window, div, prelude::*, px, rgb,
 };
 use gpui_component::{
     StyledExt as _,
@@ -10,7 +10,10 @@ use gpui_component::{
     menu::{DropdownMenu as _, PopupMenuItem},
     switch::Switch,
 };
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{
+    rc::Rc,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use crate::{
     desktop,
@@ -35,14 +38,7 @@ pub(crate) fn action_label(action: &str) -> Option<&'static str> {
 
 pub const PRIMARY: &str = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
 pub const SEARCH_CONTEXT: &str = "CodeActionSearch";
-pub(crate) const NUMBER_KEYS: [&str; 10] = if cfg!(target_os = "macos") {
-    ["cmd-0", "cmd-1", "cmd-2", "cmd-3", "cmd-4", "cmd-5", "cmd-6", "cmd-7", "cmd-8", "cmd-9"]
-} else {
-    [
-        "ctrl-0", "ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5", "ctrl-6", "ctrl-7", "ctrl-8",
-        "ctrl-9",
-    ]
-};
+pub(crate) const NUMBER_KEY_COUNT: usize = 10;
 
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = code_action, no_json)]
@@ -57,8 +53,22 @@ pub(crate) enum SearchKey {
 pub fn bind_keys(cx: &mut App) {
     use SearchKey::*;
     // Scope these bindings to the search input, leaving settings and IME editing alone.
-    let context = Some("CodeActionSearch > Input");
-    let pin = if cfg!(target_os = "macos") { "cmd-enter" } else { "ctrl-enter" };
+    let context = "CodeActionSearch > Input";
+    let predicate = Rc::new(KeyBindingContextPredicate::parse(context).unwrap());
+    let (modifier, pin) =
+        if cfg!(target_os = "macos") { ("cmd", "cmd-enter") } else { ("ctrl", "ctrl-enter") };
+    let numbers: [_; NUMBER_KEY_COUNT] = std::array::from_fn(|slot| {
+        KeyBinding::load(
+            &format!("{modifier}-{slot}"),
+            Box::new(OpenRow(slot)),
+            Some(predicate.clone()),
+            false,
+            None,
+            cx,
+        )
+        .expect("valid numeric search shortcut")
+    });
+    let context = Some(context);
     cx.bind_keys(
         [
             KeyBinding::new("up", Move(-1), context),
@@ -70,12 +80,7 @@ pub fn bind_keys(cx: &mut App) {
             KeyBinding::new("escape", Minimize, context),
         ]
         .into_iter()
-        .chain(
-            NUMBER_KEYS
-                .into_iter()
-                .enumerate()
-                .map(|(i, key)| KeyBinding::new(key, OpenRow(i), context)),
-        ),
+        .chain(numbers),
     );
 }
 
