@@ -35,6 +35,14 @@ pub(crate) fn action_label(action: &str) -> Option<&'static str> {
 
 pub const PRIMARY: &str = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
 pub const SEARCH_CONTEXT: &str = "CodeActionSearch";
+pub(crate) const NUMBER_KEYS: [&str; 10] = if cfg!(target_os = "macos") {
+    ["cmd-0", "cmd-1", "cmd-2", "cmd-3", "cmd-4", "cmd-5", "cmd-6", "cmd-7", "cmd-8", "cmd-9"]
+} else {
+    [
+        "ctrl-0", "ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5", "ctrl-6", "ctrl-7", "ctrl-8",
+        "ctrl-9",
+    ]
+};
 
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = code_action, no_json)]
@@ -50,18 +58,7 @@ pub fn bind_keys(cx: &mut App) {
     use SearchKey::*;
     // Scope these bindings to the search input, leaving settings and IME editing alone.
     let context = Some("CodeActionSearch > Input");
-    // GPUI key bindings require static string literals.
-    let (pin, numbers) = if cfg!(target_os = "macos") {
-        (
-            "cmd-enter",
-            ["cmd-1", "cmd-2", "cmd-3", "cmd-4", "cmd-5", "cmd-6", "cmd-7", "cmd-8", "cmd-9"],
-        )
-    } else {
-        (
-            "ctrl-enter",
-            ["ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5", "ctrl-6", "ctrl-7", "ctrl-8", "ctrl-9"],
-        )
-    };
+    let pin = if cfg!(target_os = "macos") { "cmd-enter" } else { "ctrl-enter" };
     cx.bind_keys(
         [
             KeyBinding::new("up", Move(-1), context),
@@ -73,9 +70,12 @@ pub fn bind_keys(cx: &mut App) {
             KeyBinding::new("escape", Minimize, context),
         ]
         .into_iter()
-        .chain(numbers.into_iter().enumerate().map(|(i, key)| {
-            KeyBinding::new(key, OpenRow(i), context)
-        })),
+        .chain(
+            NUMBER_KEYS
+                .into_iter()
+                .enumerate()
+                .map(|(i, key)| KeyBinding::new(key, OpenRow(i), context)),
+        ),
     );
 }
 
@@ -94,7 +94,11 @@ impl Launcher {
         match *key {
             SearchKey::Move(delta) => self.select(self.selected.saturating_add_signed(delta), cx),
             SearchKey::Open => self.item_command(self.selected, open, window, cx),
-            SearchKey::OpenRow(index) => self.item_command(index, open, window, cx),
+            SearchKey::OpenRow(slot) => {
+                if let Some(index) = self.shortcut_rows().nth(slot) {
+                    self.item_command(index, open, window, cx);
+                }
+            }
             SearchKey::Pin => self.item_command(self.selected, ItemCommand::Pin, window, cx),
             SearchKey::Minimize => self.minimize(window, cx),
         }

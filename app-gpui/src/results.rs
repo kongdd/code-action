@@ -3,8 +3,8 @@ use code_action_core::{
     history::Item,
 };
 use gpui::{
-    AnyElement, Context, FontWeight, HighlightStyle, Hsla, MouseButton, StyledText, div, img,
-    prelude::*, px, uniform_list,
+    AnyElement, Context, FontWeight, HighlightStyle, Hsla, MouseButton, Pixels, ScrollDelta,
+    ScrollEvent, StyledText, TouchPhase, div, img, point, prelude::*, px, uniform_list,
 };
 use gpui_component::StyledExt as _;
 use gpui_component::menu::{ContextMenuExt as _, PopupMenuItem};
@@ -13,11 +13,73 @@ use std::{ops::Range, path::Path};
 use crate::{icons::icon_bytes, ui::Palette};
 use crate::{
     launcher::{ItemCommand, Launcher},
-    shortcuts::PRIMARY,
+    shortcuts::{NUMBER_KEYS, PRIMARY},
 };
 
+const ROW_HEIGHT: Pixels = px(52.);
+const LIST_PADDING: Pixels = px(8.);
+
+fn viewport_rows(height: Pixels) -> usize {
+    ((height - LIST_PADDING * 2.) / ROW_HEIGHT).floor() as usize
+}
+
+fn whole_scroll_rows(delta: ScrollDelta, remainder: &mut Pixels) -> isize {
+    match delta {
+        ScrollDelta::Pixels(delta) => {
+            *remainder += delta.y;
+            let rows = (*remainder / ROW_HEIGHT) as isize;
+            *remainder -= ROW_HEIGHT * rows as f32;
+            rows
+        }
+        ScrollDelta::Lines(delta) if delta.y != 0. => {
+            *remainder = Pixels::ZERO;
+            (delta.y.abs().round().max(1.) * delta.y.signum()) as isize
+        }
+        ScrollDelta::Lines(_) => 0,
+    }
+}
+
+fn visible_shortcut_rows(top: Pixels, height: Pixels, count: usize) -> Range<usize> {
+    let end = (((top + height) / ROW_HEIGHT).floor() as usize).min(count);
+    let start = ((top / ROW_HEIGHT).ceil() as usize).min(end);
+    start..end.min(start + NUMBER_KEYS.len())
+}
+
 impl Launcher {
-    pub(crate) fn render_search(&self, colors: Palette, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn shortcut_rows(&self) -> Range<usize> {
+        let scroll = self.scroll.0.borrow();
+        let Some(size) = scroll.last_item_size else { return 0..0 };
+        visible_shortcut_rows(-scroll.base_handle.offset().y, size.item.height, self.items.len())
+    }
+
+    fn scroll_results(&mut self, event: &ScrollEvent, visible: usize, cx: &mut Context<Self>) {
+        if event.touch_phase == TouchPhase::Started {
+            self.scroll_remainder = Pixels::ZERO;
+        }
+        let rows = whole_scroll_rows(event.delta, &mut self.scroll_remainder);
+        if rows == 0 {
+            return;
+        }
+
+        let scroll = &self.scroll.0.borrow().base_handle;
+        let top = (-scroll.offset().y / ROW_HEIGHT).round() as usize;
+        let last = self.items.len().saturating_sub(visible);
+        let next = top.saturating_add_signed(-rows).min(last);
+        if next == 0 || next == last {
+            self.scroll_remainder = Pixels::ZERO;
+        }
+        if next != top {
+            scroll.set_offset(point(Pixels::ZERO, -(ROW_HEIGHT * next)));
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn render_search(
+        &self,
+        height: Pixels,
+        colors: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         if self.loading {
             return colors.hint("搜索中…").px_5().py_3().into_any_element();
         }
@@ -42,22 +104,34 @@ impl Launcher {
                 .into_any_element();
         }
         let terms = if matches!(self.mode, Mode::Fs) { query_terms(&query) } else { Vec::new() };
+        let visible = viewport_rows(height);
         div()
             .flex_1()
             .min_h_0()
-            .p_2()
+            .p(LIST_PADDING)
             .child(
                 uniform_list(
                     "results",
                     self.items.len(),
                     cx.processor(move |this, range: Range<usize>, _, cx| {
+                        let shortcuts = this.shortcut_rows();
                         range
-                            .map(|index| this.result_row(index, &terms, colors, cx))
+                            .map(|index| {
+                                let number =
+                                    shortcuts.contains(&index).then(|| index - shortcuts.start);
+                                this.result_row(index, number, &terms, colors, cx)
+                            })
                             .collect::<Vec<_>>()
                     }),
                 )
-                .size_full()
-                .track_scroll(&self.scroll),
+                .w_full()
+                .h(ROW_HEIGHT * visible)
+                // Replace pixel scrolling with whole-row steps, keeping list virtualization.
+                .overflow_hidden()
+                .track_scroll(&self.scroll)
+                .on_scroll(cx.listener(move |this, event, _, cx| {
+                    this.scroll_results(event, visible, cx);
+                })),
             )
             .into_any_element()
     }
@@ -65,6 +139,7 @@ impl Launcher {
     fn result_row(
         &self,
         index: usize,
+        number: Option<usize>,
         terms: &[String],
         colors: Palette,
         cx: &mut Context<Self>,
@@ -73,13 +148,6 @@ impl Launcher {
         let pinned = self.store.preferences.favorites.contains(&item.path);
         let title = display_path(&item.title, item.remote);
         let title = if pinned { format!("★ {title}") } else { title };
-        let shortcut = if index == self.selected {
-            "↵".into()
-        } else if index < 9 {
-            format!("{PRIMARY}{}", index + 1)
-        } else {
-            String::new()
-        };
         let commands = item_menu(self.mode, item, pinned);
         let path = item.path.clone();
         let weak = cx.weak_entity();
@@ -88,13 +156,16 @@ impl Launcher {
             .relative()
             .h_flex()
             .w_full()
-            .h(px(52.))
+            .h(ROW_HEIGHT)
             .gap(px(14.))
             .px_3()
             .rounded_lg()
             .cursor_pointer()
-            .hover(|style| style.bg(colors.hover))
-            .when(index == self.selected, |el| el.bg(colors.selected))
+            .when_else(
+                index == self.selected,
+                |row| row.bg(colors.selected),
+                |row| row.hover(|style| style.bg(colors.hover)),
+            )
             .when(self.cut_path.as_deref() == Some(item.path.as_str()), |row| {
                 row.child(
                     div()
@@ -151,9 +222,15 @@ impl Launcher {
                             .child(highlight(display_path(&item.path, item.remote), terms, colors.accent)),
                     ),
             )
-            .child(
-                div().flex_shrink_0().text_size(px(13.)).text_color(colors.muted).child(shortcut),
-            )
+            .when_some(number, |row, number| {
+                row.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(13.))
+                        .text_color(colors.muted)
+                        .child(format!("{PRIMARY}{number}")),
+                )
+            })
             .context_menu(move |mut menu, _, _| {
                 for &(label, command) in &commands {
                     let weak = weak.clone();
@@ -291,6 +368,38 @@ fn highlight(text: String, terms: &[String], color: Hsla) -> StyledText {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn viewport_fits_only_whole_rows() {
+        assert_eq!(viewport_rows(px(563.)), 10);
+        assert_eq!(viewport_rows(px(536.)), 10);
+        assert_eq!(viewport_rows(px(535.)), 9);
+        assert_eq!(viewport_rows(px(10.)), 0);
+    }
+
+    #[test]
+    fn trackpad_accumulates_and_wheel_steps_whole_rows() {
+        let mut remainder = Pixels::ZERO;
+        let trackpad = |y| ScrollDelta::Pixels(point(px(0.), px(y)));
+        assert_eq!(whole_scroll_rows(trackpad(-25.), &mut remainder), 0);
+        assert_eq!(whole_scroll_rows(trackpad(-28.), &mut remainder), -1);
+        assert_eq!(remainder, px(-1.));
+        assert_eq!(whole_scroll_rows(trackpad(106.), &mut remainder), 2);
+        assert_eq!(remainder, px(1.));
+
+        let wheel = ScrollDelta::Lines(point(0., -0.25));
+        assert_eq!(whole_scroll_rows(wheel, &mut remainder), -1);
+        assert_eq!(remainder, Pixels::ZERO);
+    }
+
+    #[test]
+    fn number_shortcuts_follow_fully_visible_rows() {
+        assert_eq!(visible_shortcut_rows(px(0.), px(580.), 40), 0..10);
+        assert_eq!(visible_shortcut_rows(px(520.), px(580.), 40), 10..20);
+        assert_eq!(visible_shortcut_rows(px(530.), px(250.), 40), 11..15);
+        assert_eq!(visible_shortcut_rows(px(530.), px(250.), 13), 11..13);
+        assert!(visible_shortcut_rows(px(0.), px(580.), 0).is_empty());
+    }
 
     #[test]
     fn menus_keep_local_and_remote_actions_distinct() {

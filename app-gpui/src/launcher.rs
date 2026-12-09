@@ -69,6 +69,7 @@ pub struct Launcher {
     pub selected: usize,
     pub(crate) pointer_position: Option<Point<Pixels>>,
     pub scroll: UniformListScrollHandle,
+    pub(crate) scroll_remainder: Pixels,
     pub loading: bool,
     search: Option<(Task<()>, oneshot::Sender<()>)>,
     opening: bool,
@@ -142,6 +143,7 @@ impl Launcher {
             selected: 0,
             pointer_position: None,
             scroll: UniformListScrollHandle::new(),
+            scroll_remainder: Pixels::ZERO,
             loading: false,
             search: None,
             opening: false,
@@ -240,6 +242,7 @@ impl Launcher {
         self.search = None;
         self.items.clear();
         self.selected = 0;
+        self.scroll_remainder = Pixels::ZERO;
         self.loading = true;
         let store = self.store.clone();
         let mode = self.mode;

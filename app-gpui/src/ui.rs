@@ -31,9 +31,9 @@ impl Palette {
     fn new(window: &Window) -> Self {
         use gpui::WindowAppearance::{Dark, VibrantDark};
         let colors = if matches!(window.appearance(), Dark | VibrantDark) {
-            [0x1d1f23, 0xe4e7eb, 0x33363c, 0x9298a3, 0x363c45, 0x2a2e34, 0x2a2e34, 0x6ea8ff]
+            [0x1d1f23, 0xe4e7eb, 0x33363c, 0x9298a3, 0x394456, 0x2a2e34, 0x2a2e34, 0x6ea8ff]
         } else {
-            [0xffffff, 0x2b2f36, 0xe6e8eb, 0x8b9099, 0xeff1f4, 0xf5f6f8, 0xeceef1, 0x2f6fd0]
+            [0xffffff, 0x2b2f36, 0xe6e8eb, 0x8b9099, 0xe2eaf8, 0xf5f6f8, 0xeceef1, 0x2f6fd0]
         };
         let [surface, text, border, muted, selected, hover, chip, accent] =
             colors.map(|c| rgb(c).into());
@@ -57,12 +57,14 @@ impl Palette {
     }
 }
 
+const HEADER_HEIGHT: gpui::Pixels = px(57.);
+
 impl Render for Launcher {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Palette::new(window);
         let body = match &self.settings {
             Some(settings) => settings.render(self, colors, cx).into_any_element(),
-            None => self.render_search(colors, cx),
+            None => self.render_search(window.viewport_size().height - HEADER_HEIGHT, colors, cx),
         };
         div()
             .relative()
@@ -134,10 +136,10 @@ impl Launcher {
             });
         div()
             .h_flex()
+            .h(HEADER_HEIGHT)
             .flex_shrink_0()
             .gap_3()
             .px(px(18.))
-            .py_3()
             .border_b_1()
             .border_color(colors.border)
             .child(
