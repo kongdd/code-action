@@ -106,28 +106,26 @@ impl Launcher {
 }
 
 pub struct Editor {
-    shortcuts: Vec<Shortcut>,
     recording: Option<usize>,
     focus: FocusHandle,
 }
 
 impl Editor {
-    pub fn new(shortcuts: &[Shortcut], cx: &App) -> Self {
-        Self { shortcuts: shortcuts.to_vec(), recording: None, focus: cx.focus_handle() }
+    pub fn new(cx: &App) -> Self {
+        Self { recording: None, focus: cx.focus_handle() }
     }
 
     pub fn render(&self, launcher: &Launcher, colors: Palette, cx: &mut Context<Launcher>) -> Div {
-        let (message, error) = &launcher.shortcut_status;
+        let status = &launcher.shortcut_status;
+        let message = status.as_ref().unwrap_or_else(|error| error);
+        let shortcuts = &launcher.store.settings.shortcuts;
         div()
             .v_flex()
             .gap(px(10.))
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(record))
             .children(
-                self.shortcuts
-                    .iter()
-                    .enumerate()
-                    .map(|(i, shortcut)| self.row(i, shortcut, colors, cx)),
+                shortcuts.iter().enumerate().map(|(i, shortcut)| self.row(i, shortcut, colors, cx)),
             )
             .child(
                 div().flex().gap_2().child(
@@ -138,25 +136,28 @@ impl Editor {
                         .border_color(colors.accent)
                         .text_color(colors.accent)
                         .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(editor) = editor(this) {
+                            update_shortcuts(this, cx, |shortcuts| {
                                 let id = SystemTime::now()
                                     .duration_since(UNIX_EPOCH)
                                     .unwrap_or_default()
                                     .as_nanos();
-                                editor.shortcuts.push(Shortcut {
+                                shortcuts.push(Shortcut {
                                     id: format!("custom-{id}"),
                                     action: "fs".into(),
                                     ..Default::default()
                                 });
-                                save(this, cx);
-                            }
+                            });
                         })),
                 ),
             )
             .child(colors.hint(
                 "修改立即生效。点击组合键录制，Esc 取消。若组合键被系统拦截，请先停用旧绑定。",
             ))
-            .child(colors.hint(message.clone()).when(*error, |div| div.text_color(rgb(0xd1453b))))
+            .child(
+                colors
+                    .hint(message.clone())
+                    .when(status.is_err(), |div| div.text_color(rgb(0xd1453b))),
+            )
     }
 
     fn row(
@@ -233,10 +234,13 @@ impl Editor {
             ))
             .child(colors.button(("remove-shortcut", i), "🗑").tooltip("删除快捷键").on_click(
                 cx.listener(move |this, _, _, cx| {
-                    if let Some(editor) = editor(this) {
-                        editor.shortcuts.remove(i);
+                    if i < this.store.settings.shortcuts.len()
+                        && let Some(editor) = editor(this)
+                    {
                         editor.recording = None;
-                        save(this, cx);
+                        update_shortcuts(this, cx, |shortcuts| {
+                            shortcuts.remove(i);
+                        });
                     }
                 }),
             ))
@@ -250,9 +254,8 @@ fn editor(launcher: &mut Launcher) -> Option<&mut Editor> {
 fn edit_shortcut(
     this: &mut Launcher, i: usize, cx: &mut Context<Launcher>, edit: impl FnOnce(&mut Shortcut),
 ) {
-    if let Some(item) = editor(this).and_then(|editor| editor.shortcuts.get_mut(i)) {
-        edit(item);
-        save(this, cx);
+    if i < this.store.settings.shortcuts.len() {
+        update_shortcuts(this, cx, |shortcuts| edit(&mut shortcuts[i]));
     }
 }
 
@@ -270,9 +273,8 @@ fn record(
     if event.keystroke.key == "escape" {
         editor.recording = None;
     } else if let Some(accelerator) = accelerator(&event.keystroke) {
-        editor.shortcuts[index].accelerator = accelerator;
         editor.recording = None;
-        save(this, cx);
+        edit_shortcut(this, index, cx, |item| item.accelerator = accelerator);
     }
     cx.stop_propagation();
     window.prevent_default();
@@ -308,9 +310,17 @@ fn accelerator(keystroke: &Keystroke) -> Option<String> {
     chord.parse::<HotKey>().ok().map(|_| chord)
 }
 
-fn save(this: &mut Launcher, cx: &mut Context<Launcher>) {
-    let Some(shortcuts) = editor(this).map(|editor| editor.shortcuts.clone()) else { return };
-    let result = desktop::configure(&shortcuts, cx).and_then(|message| {
+fn update_shortcuts(
+    this: &mut Launcher,
+    cx: &mut Context<Launcher>,
+    edit: impl FnOnce(&mut Vec<Shortcut>),
+) {
+    if this.settings.is_none() {
+        return;
+    }
+    let mut shortcuts = this.store.settings.shortcuts.clone();
+    edit(&mut shortcuts);
+    this.shortcut_status = desktop::configure(&shortcuts, cx).and_then(|message| {
         let old = std::mem::replace(&mut this.store.settings.shortcuts, shortcuts);
         if let Err(error) = this.save() {
             this.store.settings.shortcuts = old;
@@ -319,13 +329,10 @@ fn save(this: &mut Launcher, cx: &mut Context<Launcher>) {
         }
         Ok(message)
     });
-    this.shortcut_status = desktop::status(result);
-    if this.shortcut_status.1 {
-        let restored = this.store.settings.shortcuts.clone();
-        if let Some(editor) = editor(this) {
-            editor.shortcuts = restored;
-            editor.recording = None;
-        }
+    if this.shortcut_status.is_err()
+        && let Some(editor) = editor(this)
+    {
+        editor.recording = None;
     }
     cx.notify();
 }

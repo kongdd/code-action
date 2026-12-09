@@ -92,6 +92,13 @@ fn clipboard_path_requires_existing_absolute_local_path() {
 }
 
 #[test]
+fn clipboard_shortcuts_select_the_requested_editor() {
+    assert!(matches!(clipboard_shortcut_action("clipboard-vscode"), Some(Action::Vscode)));
+    assert!(matches!(clipboard_shortcut_action("clipboard-zed"), Some(Action::Zed)));
+    assert!(clipboard_shortcut_action("vscode").is_none());
+}
+
+#[test]
 fn default_action_prefers_remote_address_over_search_mode() {
     use Action::{Default, Vscode, Zed};
     assert!(matches!(resolve_action(Default, Mode::Vscode, "ssh://host/project"), Zed));

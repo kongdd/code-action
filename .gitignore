@@ -33,4 +33,5 @@ images/*
 !/app/tests/**
 
 target
+*.dmg
 *lock*

@@ -7,6 +7,14 @@ use tokio::process::Command;
 #[serde(rename_all = "lowercase")]
 pub enum Action { Default, Vscode, Zed, Directory, Terminal }
 
+pub fn clipboard_shortcut_action(id: &str) -> Option<Action> {
+    match id {
+        "clipboard-vscode" => Some(Action::Vscode),
+        "clipboard-zed" => Some(Action::Zed),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode { Vscode, Zed, Fs }

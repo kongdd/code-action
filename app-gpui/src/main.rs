@@ -19,10 +19,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let runtime = Runtime::new()?;
     let handle = runtime.handle().clone();
     let config = code_action_core::store::config_path().ok_or("无法定位配置目录")?;
-    let Some((instance, wakeups)) = instance::Instance::start(&config, &handle)? else {
+    let (send, events) = tokio::sync::mpsc::unbounded_channel();
+    let wake_sender = send.clone();
+    let Some(instance) = instance::Instance::start(&config, &handle, move || {
+        wake_sender.send(desktop::Event::Tray(tray::Command::Show)).is_ok()
+    })? else {
         return Ok(());
     };
-    let mut startup = Some((instance, wakeups));
     gpui_platform::application().with_assets(icons::Icons).run(move |cx: &mut App| {
         gpui_component::init(cx);
         shortcuts::bind_keys(cx);
@@ -43,8 +46,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             },
             |window, cx| {
                 let launcher = cx.new(|cx| launcher::Launcher::new(handle.clone(), window, cx));
-                let (instance, wakeups) = startup.take().expect("one launcher window");
-                desktop::init(&launcher, &handle, window, instance, wakeups, cx);
+                desktop::init(&launcher, &handle, window, instance, send, events, cx);
                 cx.new(|cx| Root::new(launcher, window, cx))
             },
         ) {

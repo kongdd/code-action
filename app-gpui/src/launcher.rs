@@ -9,7 +9,12 @@ use gpui::{
     UniformListScrollHandle, Window, Point, Pixels,
 };
 use gpui_component::input::{InputEvent, InputState};
-use std::{collections::VecDeque, sync::Arc, time::Duration};
+use std::{
+    collections::VecDeque,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 use tokio::{
     runtime::Handle,
     sync::{Mutex, mpsc, oneshot},
@@ -36,15 +41,15 @@ fn placeholder(mode: Mode) -> &'static str {
 
 // Canonical configuration wins when both files exist. Never overwrite an existing
 // CLI/Tauri config or delete the preview file. Migrate only if canonical is absent.
-fn load_shared_config(path: std::path::PathBuf) -> Result<Storage, String> {
+fn load_shared_config(path: &Path) -> Result<Store, String> {
     let preview = path.with_file_name("config-gpui.json");
     let exists = path.try_exists().map_err(|e| e.to_string())?;
-    let mut storage = Storage::load(path)?;
+    let mut data = Storage::read(path)?;
     if !exists && preview.try_exists().map_err(|e| e.to_string())? {
-        let data = Storage::load(preview)?.data;
-        storage.save(data)?;
+        data = Storage::read(&preview)?;
+        Storage::write(path, &data)?;
     }
-    Ok(storage)
+    Ok(data)
 }
 
 #[derive(Clone, Copy)]
@@ -61,7 +66,7 @@ pub enum ItemCommand {
 
 pub struct Launcher {
     runtime: Handle,
-    storage: Result<Storage, String>,
+    config_path: Result<PathBuf, String>,
     pub store: Store,
     pub mode: Mode,
     pub query: Entity<InputState>,
@@ -79,7 +84,7 @@ pub struct Launcher {
     #[cfg(target_os = "macos")]
     pending_cut_error: Option<String>,
     pub auto_copy: bool,
-    pub shortcut_status: (String, bool),
+    pub shortcut_status: Result<String, String>,
     pub settings: Option<SettingsView>,
     pub notice: Option<(String, bool)>,
     dismiss_notice: Option<Task<()>>,
@@ -91,11 +96,14 @@ pub struct Launcher {
 
 impl Launcher {
     pub fn new(runtime: Handle, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let storage = store::config_path()
+        let config = store::config_path()
             .ok_or_else(|| "无法定位配置目录".to_owned())
-            .and_then(load_shared_config);
-        let notice = storage.as_ref().err().map(|error| (error.clone(), true));
-        let store = storage.as_ref().map(|storage| storage.data.clone()).unwrap_or_default();
+            .and_then(|path| load_shared_config(&path).map(|store| (path, store)));
+        let (config_path, store) = match config {
+            Ok((path, store)) => (Ok(path), store),
+            Err(error) => (Err(error), Store::default()),
+        };
+        let notice = config_path.as_ref().err().map(|error| (error.clone(), true));
         let mode = MODES
             .into_iter()
             .find(|mode| mode_name(*mode).0 == store.preferences.mode)
@@ -135,7 +143,7 @@ impl Launcher {
         .detach();
         let mut this = Self {
             runtime,
-            storage,
+            config_path,
             store,
             mode,
             query,
@@ -153,7 +161,7 @@ impl Launcher {
             #[cfg(target_os = "macos")]
             pending_cut_error: None,
             auto_copy: false,
-            shortcut_status: (String::new(), false),
+            shortcut_status: Ok(String::new()),
             settings: None,
             notice,
             dismiss_notice: None,
@@ -192,7 +200,8 @@ impl Launcher {
 
     pub fn save(&mut self) -> Result<(), String> {
         self.store.preferences.mode = mode_name(self.mode).0.into();
-        self.storage.as_mut().map_err(|error| error.clone())?.save(self.store.clone())
+        let path = self.config_path.as_deref().map_err(Clone::clone)?;
+        Storage::write(path, &self.store)
     }
 
     fn save_current(&mut self, cx: &App) -> Result<(), String> {
@@ -574,16 +583,16 @@ mod config_tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.json");
         let preview = dir.path().join("config-gpui.json");
-        let mut old = Storage::load(preview.clone()).unwrap();
-        old.data.preferences.favorites.push("preview".into());
-        old.save(old.data.clone()).unwrap();
-        let mut shared = load_shared_config(path.clone()).unwrap();
-        assert_eq!(shared.data.preferences.favorites, ["preview"]);
-        assert!(preview.exists());
-        shared.data.preferences.favorites = vec!["canonical".into()];
-        shared.save(shared.data.clone()).unwrap();
-        assert_eq!(load_shared_config(path).unwrap().data.preferences.favorites, ["canonical"]);
-        assert_eq!(Storage::load(preview).unwrap().data.preferences.favorites, ["preview"]);
+        let mut old = Store::default();
+        old.preferences.favorites.push("preview".into());
+        Storage::write(&preview, &old).unwrap();
+        let mut shared = load_shared_config(&path).unwrap();
+        assert_eq!(shared.preferences.favorites, ["preview"]);
+        assert!(path.exists());
+        shared.preferences.favorites = vec!["canonical".into()];
+        Storage::write(&path, &shared).unwrap();
+        assert_eq!(load_shared_config(&path).unwrap().preferences.favorites, ["canonical"]);
+        assert_eq!(Storage::read(&preview).unwrap().preferences.favorites, ["preview"]);
     }
 
     #[test]
@@ -592,9 +601,8 @@ mod config_tests {
         let path = dir.path().join("config.json");
         let preview = dir.path().join("config-gpui.json");
         std::fs::write(&path, b"broken").unwrap();
-        let mut old = Storage::load(preview).unwrap();
-        old.save(old.data.clone()).unwrap();
-        assert!(load_shared_config(path.clone()).is_err());
+        Storage::write(&preview, &Store::default()).unwrap();
+        assert!(load_shared_config(&path).is_err());
         assert_eq!(std::fs::read(path).unwrap(), b"broken");
     }
 }

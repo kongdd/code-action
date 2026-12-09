@@ -1,5 +1,5 @@
 use code_action_core::{
-    actions::{Action, Mode},
+    actions::{self, Mode},
     store::Shortcut,
 };
 use gpui::{App, Context, Entity, Global, Window};
@@ -17,7 +17,7 @@ pub enum Event {
     #[cfg(target_os = "linux")]
     PortalKey(Shortcut),
     #[cfg(target_os = "linux")]
-    KeyStatus(String, bool),
+    KeyStatus(Result<String, String>),
     #[cfg(target_os = "linux")]
     TrayReady(Result<tray::Tray, String>),
 }
@@ -37,18 +37,10 @@ pub fn init(
     runtime: &Handle,
     window: &Window,
     instance: crate::instance::Instance,
-    mut wakeups: mpsc::UnboundedReceiver<()>,
+    send: mpsc::UnboundedSender<Event>,
+    mut events: mpsc::UnboundedReceiver<Event>,
     cx: &mut App,
 ) {
-    let (send, mut events) = mpsc::unbounded_channel();
-    let wake_sender = send.clone();
-    runtime.spawn(async move {
-        while wakeups.recv().await.is_some() {
-            if wake_sender.send(Event::Tray(Command::Show)).is_err() {
-                break;
-            }
-        }
-    });
     let keys = GlobalKeys::new(runtime, cx.compositor_name() == "Wayland", send.clone());
     #[cfg(not(target_os = "linux"))]
     let tray = match tray::start(send) {
@@ -72,9 +64,9 @@ pub fn init(
     }
     cx.set_global(Desktop { tray, keys, instance: Some(instance) });
     view.update(cx, |this, cx| {
-        let result = configure(&this.store.settings.shortcuts, cx);
-        this.shortcut_status = status(result);
-        eprintln!("{}", this.shortcut_status.0);
+        let status = configure(&this.store.settings.shortcuts, cx);
+        eprintln!("{}", status.as_ref().unwrap_or_else(|error| error));
+        this.shortcut_status = status;
         cx.notify();
     });
 
@@ -101,13 +93,6 @@ pub fn has_tray(cx: &App) -> bool {
 
 pub fn configure(shortcuts: &[Shortcut], cx: &mut App) -> Result<String, String> {
     cx.global_mut::<Desktop>().keys.apply(shortcuts)
-}
-
-pub fn status(result: Result<String, String>) -> (String, bool) {
-    match result {
-        Ok(message) => (message, false),
-        Err(error) => (error, true),
-    }
 }
 
 fn dispatch(event: Event, this: &mut Launcher, window: &mut Window, cx: &mut Context<Launcher>) {
@@ -138,8 +123,8 @@ fn dispatch(event: Event, this: &mut Launcher, window: &mut Window, cx: &mut Con
         #[cfg(target_os = "linux")]
         Event::PortalKey(shortcut) => trigger(shortcut, this, window, cx),
         #[cfg(target_os = "linux")]
-        Event::KeyStatus(message, error) => {
-            this.shortcut_status = (message, error);
+        Event::KeyStatus(status) => {
+            this.shortcut_status = status;
             cx.notify();
         }
         #[cfg(target_os = "linux")]
@@ -159,12 +144,7 @@ fn trigger(
     window: &mut Window,
     cx: &mut Context<Launcher>,
 ) {
-    let clipboard = match shortcut.action.as_str() {
-        "clipboard-vscode" => Some(Action::Vscode),
-        "clipboard-zed" => Some(Action::Zed),
-        _ => None,
-    };
-    if let Some(action) = clipboard {
+    if let Some(action) = actions::clipboard_shortcut_action(&shortcut.action) {
         this.open_clipboard(action, window, cx);
         return;
     }

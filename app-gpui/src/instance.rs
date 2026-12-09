@@ -9,7 +9,7 @@ use std::{
     thread,
     time::Duration,
 };
-use tokio::{runtime::Handle, sync::mpsc, task::JoinHandle};
+use tokio::{runtime::Handle, task::JoinHandle};
 
 pub struct Instance {
     _lock: File,
@@ -21,7 +21,8 @@ impl Instance {
     pub fn start(
         config: &Path,
         runtime: &Handle,
-    ) -> io::Result<Option<(Self, mpsc::UnboundedReceiver<()>)>> {
+        wake: impl Fn() -> bool + Send + 'static,
+    ) -> io::Result<Option<Self>> {
         let directory = config.parent().ok_or_else(|| io::Error::other("无效配置目录"))?;
         fs::create_dir_all(directory)?;
         let lock = OpenOptions::new().read(true).write(true).create(true).truncate(false)
@@ -38,16 +39,15 @@ impl Instance {
                     // Remove a stale endpoint left after a crash before publishing the new one.
                     let _ = fs::remove_file(&endpoint);
                     fs::write(&endpoint, port.to_string())?;
-                    let (sender, receiver) = mpsc::unbounded_channel();
                     let task = runtime.spawn(async move {
                         let Ok(listener) = tokio::net::TcpListener::from_std(listener) else { return };
                         while let Ok((_stream, _peer)) = listener.accept().await {
-                            if sender.send(()).is_err() {
+                            if !wake() {
                                 break;
                             }
                         }
                     });
-                    return Ok(Some((Self { _lock: lock, endpoint, task }, receiver)));
+                    return Ok(Some(Self { _lock: lock, endpoint, task }));
                 }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock
                     || error.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
@@ -85,12 +85,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.json");
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        let (primary, mut receiver) = Instance::start(&path, runtime.handle()).unwrap().unwrap();
-        assert!(Instance::start(&path, runtime.handle()).unwrap().is_none());
+        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        let wake = move || sender.send(()).is_ok();
+        let primary = Instance::start(&path, runtime.handle(), wake.clone()).unwrap().unwrap();
+        assert!(Instance::start(&path, runtime.handle(), wake.clone()).unwrap().is_none());
         assert!(runtime.block_on(async {
             tokio::time::timeout(Duration::from_secs(2), receiver.recv()).await
         }).unwrap().is_some());
         drop(primary);
-        assert!(Instance::start(&path, runtime.handle()).unwrap().is_some());
+        assert!(Instance::start(&path, runtime.handle(), wake).unwrap().is_some());
     }
 }

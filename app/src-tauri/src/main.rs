@@ -91,11 +91,7 @@ fn apply_shortcuts(app: &tauri::AppHandle, shortcuts: &[Shortcut]) -> Result<(),
                     toggle(app);
                     return;
                 }
-                if let Some(editor) = match action.as_str() {
-                    "clipboard-vscode" => Some(Action::Vscode),
-                    "clipboard-zed" => Some(Action::Zed),
-                    _ => None,
-                } {
+                if let Some(editor) = actions::clipboard_shortcut_action(&action) {
                     let app = app.clone();
                     tauri::async_runtime::spawn(async move {
                         if let Err(error) = open_clipboard_path(&app, editor).await {

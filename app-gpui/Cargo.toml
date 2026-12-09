@@ -7,6 +7,9 @@ publish = false
 # Keep the preview's dependencies and build separate from the Tauri app.
 [workspace]
 
+[profile.release]
+strip = "symbols"
+
 [dependencies]
 code-action-core = { path = "../crates/core" }
 gpui = { package = "gpui-pre", version = "=0.3.15" }

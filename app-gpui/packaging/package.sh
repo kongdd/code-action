@@ -39,7 +39,8 @@ EOF
     fi
     ln -s /Applications "$stage/Applications"
     dmg="dist/code-action-gpui-macos-$(uname -m).dmg"
-    hdiutil create -ov -volname "Code Action" -srcfolder "$stage" -format UDZO "$dmg"
+    # ULMO requires macOS 10.15 or later.
+    hdiutil create -ov -volname "Code Action" -srcfolder "$stage" -format ULMO "$dmg"
     hdiutil verify "$dmg"
     ;;
   linux)

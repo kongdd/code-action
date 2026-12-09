@@ -167,7 +167,9 @@ async fn wayland_portal(
                     }).collect();
                     let response = portal.bind_shortcuts(&session, &shortcuts, None, Default::default()).await?.response()?;
                     let count = response.shortcuts().len();
-                    let _ = sender.send(Event::KeyStatus(format!("Wayland 已注册 {count}/{} 组全局快捷键", shortcuts.len()), count == 0));
+                    let message = format!("Wayland 已注册 {count}/{} 组全局快捷键", shortcuts.len());
+                    let status = if count == 0 { Err(message) } else { Ok(message) };
+                    let _ = sender.send(Event::KeyStatus(status));
                     loop {
                         tokio::select! {
                             changed = config.changed() => {
@@ -189,8 +191,8 @@ async fn wayland_portal(
                 result
             }.await;
             if let Err(error) = result {
-                let _ = sender
-                    .send(Event::KeyStatus(format!("Wayland 全局快捷键不可用：{error}"), true));
+                let message = format!("Wayland 全局快捷键不可用：{error}");
+                let _ = sender.send(Event::KeyStatus(Err(message)));
             }
         }
         if !reconfigured && config.changed().await.is_err() {

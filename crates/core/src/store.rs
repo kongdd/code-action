@@ -1,5 +1,9 @@
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fs, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
 
 /// 应用标识，与 tauri.conf.json 的 identifier 保持一致，用于定位配置目录。
 pub const APP_ID: &str = "io.github.kongdd.code-action";
@@ -146,7 +150,12 @@ pub struct Storage {
 
 impl Storage {
     pub fn load(path: PathBuf) -> Result<Self, String> {
-        let mut data: Store = match fs::read(&path) {
+        let data = Self::read(&path)?;
+        Ok(Self { data, path })
+    }
+
+    pub fn read(path: &Path) -> Result<Store, String> {
+        let mut data: Store = match fs::read(path) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("配置文件损坏：{e}"))?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Store::default(),
             Err(e) => return Err(e.to_string()),
@@ -162,16 +171,20 @@ impl Storage {
             }
             data.settings.clipboard_shortcuts_added = true;
         }
-        Ok(Self { data, path })
+        Ok(data)
+    }
+
+    pub fn write(path: &Path, data: &Store) -> Result<(), String> {
+        let parent = path.parent().ok_or("无效的配置目录")?;
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        let temp = path.with_extension("tmp");
+        let bytes = serde_json::to_vec_pretty(data).map_err(|e| e.to_string())?;
+        fs::write(&temp, bytes).map_err(|e| e.to_string())?;
+        fs::rename(&temp, path).map_err(|e| e.to_string())
     }
 
     pub fn save(&mut self, data: Store) -> Result<(), String> {
-        let parent = self.path.parent().ok_or("无效的配置目录")?;
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        let temp = self.path.with_extension("tmp");
-        let bytes = serde_json::to_vec_pretty(&data).map_err(|e| e.to_string())?;
-        fs::write(&temp, bytes).map_err(|e| e.to_string())?;
-        fs::rename(&temp, &self.path).map_err(|e| e.to_string())?;
+        Self::write(&self.path, &data)?;
         self.data = data;
         Ok(())
     }

@@ -95,7 +95,7 @@ impl SettingsView {
         Self {
             tab: Tab::Shortcuts,
             focus: cx.focus_handle(),
-            shortcuts: shortcuts::Editor::new(&settings.shortcuts, cx),
+            shortcuts: shortcuts::Editor::new(cx),
             general,
             aliases,
             _alias_events: alias_events,
