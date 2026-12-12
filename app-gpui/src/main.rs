@@ -1,8 +1,10 @@
 #![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 
+mod actions;
 mod desktop;
 mod global_keys;
 mod icons;
+mod index;
 mod instance;
 mod launcher;
 mod results;
@@ -23,12 +25,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let wake_sender = send.clone();
     let Some(instance) = instance::Instance::start(&config, &handle, move || {
         wake_sender.send(desktop::Event::Tray(tray::Command::Show)).is_ok()
-    })? else {
+    })?
+    else {
         return Ok(());
     };
     gpui_platform::application().with_assets(icons::Icons).run(move |cx: &mut App| {
         gpui_component::init(cx);
-        shortcuts::bind_keys(cx);
+        results::bind_keys(cx);
         let bounds = Bounds::centered(None, size(px(900.), px(620.)), cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {

@@ -1,13 +1,10 @@
-use code_action_core::{
-    actions::{self, Mode},
-    store::Shortcut,
-};
+use code_action_core::{actions, store::Shortcut};
 use gpui::{App, Context, Entity, Global, Window};
 use tokio::{runtime::Handle, sync::mpsc};
 
 use crate::{
     global_keys::GlobalKeys,
-    launcher::{Launcher, MODES, mode_name},
+    launcher::{Launcher, mode_by_key},
     tray::{self, Command},
 };
 
@@ -145,15 +142,14 @@ fn trigger(
     cx: &mut Context<Launcher>,
 ) {
     if let Some(action) = actions::clipboard_shortcut_action(&shortcut.action) {
-        this.open_clipboard(action, window, cx);
+        this.open_clipboard(action, cx);
         return;
     }
     if shortcut.action == "toggle" {
         this.toggle(window, cx);
         return;
     }
-    if let Some(mode) = MODES.into_iter().find(|mode: &Mode| mode_name(*mode).0 == shortcut.action)
-    {
+    if let Some(mode) = mode_by_key(&shortcut.action) {
         this.activate(window, cx);
         this.change_mode(mode, window, cx);
         this.select_query(window, cx);

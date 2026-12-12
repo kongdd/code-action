@@ -11,6 +11,7 @@ use gpui_component::{
 };
 
 use crate::{
+    index::IndexState,
     launcher::{Launcher, MODES, mode_name},
     shortcuts,
     ui::{Palette, form_row},
@@ -130,7 +131,7 @@ impl SettingsView {
             Tab::Shortcuts => self.shortcuts.render(launcher, colors, cx),
             Tab::Aliases => self.render_aliases(colors),
             Tab::General => self.general(colors, cx),
-            Tab::Index => render_index(launcher, colors, cx),
+            Tab::Index => render_index(&launcher.index, colors, cx),
         };
         div()
             .flex_1()
@@ -255,6 +256,21 @@ impl SettingsView {
 }
 
 impl Launcher {
+    fn save_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = &self.settings else { return };
+        let draft = match view.read_general(&self.store.settings, cx) {
+            Ok(draft) => draft,
+            Err(error) => return self.report(error, true, cx),
+        };
+        let old = std::mem::replace(&mut self.store.settings, draft);
+        if let Err(error) = self.save() {
+            self.store.settings = old;
+            return self.report(error, true, cx);
+        }
+        self.toggle_settings(window, cx);
+        self.report("设置已保存", false, cx);
+    }
+
     fn schedule_alias_save(&mut self, cx: &mut Context<Self>) {
         let Some(view) = &mut self.settings else { return };
         let timer = cx.background_executor().timer(Duration::from_millis(180));
@@ -264,16 +280,15 @@ impl Launcher {
         }));
     }
 
-    pub(crate) fn remember_aliases(&mut self, cx: &App) -> Option<BTreeMap<String, String>> {
-        let current = &mut self.store.settings.aliases;
+    pub(crate) fn draft_aliases(&self, cx: &App) -> Option<BTreeMap<String, String>> {
+        let current = &self.store.settings.aliases;
         let aliases = self.settings.as_ref()?.read_aliases(current, cx);
-        (aliases != *current).then(|| std::mem::replace(current, aliases))
+        (aliases != *current).then_some(aliases)
     }
 
     pub(crate) fn save_aliases(&mut self, cx: &mut Context<Self>) {
-        let Some(previous) = self.remember_aliases(cx) else { return };
-        if let Err(error) = self.save() {
-            self.store.settings.aliases = previous;
+        let Some(aliases) = self.draft_aliases(cx) else { return };
+        if let Err(error) = self.save_with_aliases(Some(aliases)) {
             self.report(error, true, cx);
         } else {
             cx.notify();
@@ -295,23 +310,13 @@ fn save_buttons(colors: Palette, cx: &mut Context<Launcher>) -> Div {
     div()
         .flex()
         .gap_2()
-        .child(colors.button("save-settings", "保存").px_4().bg(colors.chip).on_click(cx.listener(
-            |this, _, window, cx| {
-                let Some(view) = &this.settings else { return };
-                let draft = match view.read_general(&this.store.settings, cx) {
-                    Ok(draft) => draft,
-                    Err(error) => return this.report(error, true, cx),
-                };
-                let old = std::mem::replace(&mut this.store.settings, draft);
-                if let Err(error) = this.save() {
-                    this.store.settings = old;
-                    this.report(error, true, cx);
-                    return;
-                }
-                this.toggle_settings(window, cx);
-                this.report("设置已保存", false, cx);
-            },
-        )))
+        .child(
+            colors
+                .button("save-settings", "保存")
+                .px_4()
+                .bg(colors.chip)
+                .on_click(cx.listener(|this, _, window, cx| this.save_settings(window, cx))),
+        )
         .child(
             colors
                 .button("cancel-settings", "取消")
@@ -336,10 +341,10 @@ fn confirm_nas_update(this: &Launcher, window: &mut Window, cx: &mut Context<Lau
             .description(detail.clone())
             .ok_text("确认覆盖并更新")
             .cancel_text("取消")
-            .on_ok(move |_, window, cx| {
+            .on_ok(move |_, _, cx| {
                 let _ = launcher.update(cx, |this, cx| {
                     if this.settings.as_ref().is_some_and(|view| view.tab == Tab::Index) {
-                        this.update_index("nas", window, cx);
+                        this.update_index("nas", cx);
                     }
                 });
                 true
@@ -347,7 +352,7 @@ fn confirm_nas_update(this: &Launcher, window: &mut Window, cx: &mut Context<Lau
     });
 }
 
-fn render_index(launcher: &Launcher, colors: Palette, cx: &mut Context<Launcher>) -> Div {
+fn render_index(index: &IndexState, colors: Palette, cx: &mut Context<Launcher>) -> Div {
     let actions = [("local", "更新本地索引"), ("nas", "更新 NAS 索引")];
     div()
         .v_flex()
@@ -359,17 +364,17 @@ fn render_index(launcher: &Launcher, colors: Palette, cx: &mut Context<Launcher>
                 .border_1()
                 .border_color(colors.accent)
                 .text_color(colors.accent)
-                .disabled(launcher.updating)
+                .disabled(index.updating)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     if target == "nas" {
                         confirm_nas_update(this, window, cx);
                     } else {
-                        this.update_index(target, window, cx);
+                        this.update_index(target, cx);
                     }
                 }))
         })))
         .child(colors.hint("NAS 更新使用基础设置中已保存的配置。"))
-        .child(colors.hint(launcher.index_status.clone()))
+        .child(colors.hint(index.status.clone()))
         .child(
             div()
                 .id("index-output")
@@ -381,6 +386,6 @@ fn render_index(launcher: &Launcher, colors: Palette, cx: &mut Context<Launcher>
                 .border_color(colors.border)
                 .text_size(px(12.5))
                 .font_weight(FontWeight::NORMAL)
-                .children(launcher.index_output.iter().map(|line| div().child(line.clone()))),
+                .children(index.output.iter().map(|line| div().child(line.clone()))),
         )
 }

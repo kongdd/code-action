@@ -1,8 +1,7 @@
-use code_action_core::{actions::Action, store::Shortcut};
+use code_action_core::store::Shortcut;
 use global_hotkey::hotkey::HotKey;
 use gpui::{
-    App, Context, Div, FocusHandle, KeyBinding, KeyBindingContextPredicate, KeyDownEvent,
-    Keystroke, Window, div, prelude::*, px, rgb,
+    App, Context, Div, FocusHandle, KeyDownEvent, Keystroke, Window, div, prelude::*, px, rgb,
 };
 use gpui_component::{
     StyledExt as _,
@@ -10,104 +9,35 @@ use gpui_component::{
     menu::{DropdownMenu as _, PopupMenuItem},
     switch::Switch,
 };
-use std::{
-    rc::Rc,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::{
     desktop,
-    launcher::{ItemCommand, Launcher},
+    launcher::{Launcher, MODES, mode_by_key, mode_name},
     ui::Palette,
 };
 
-pub const ACTIONS: &[(&str, &str)] = &[
-    ("toggle", "显示 / 隐藏窗口"),
-    ("vscode", "vsc_action"),
-    ("zed", "zed_action"),
-    ("fs", "fs_action"),
-    #[cfg(target_os = "macos")]
-    ("clipboard-vscode", "用 VSCode 打开剪贴板路径"),
-    #[cfg(target_os = "macos")]
-    ("clipboard-zed", "用 Zed 打开剪贴板路径"),
-];
+fn actions() -> impl Iterator<Item = (&'static str, &'static str)> {
+    std::iter::once(("toggle", "显示 / 隐藏窗口")).chain(MODES.map(mode_name)).chain([
+        #[cfg(target_os = "macos")]
+        ("clipboard-vscode", "用 VSCode 打开剪贴板路径"),
+        #[cfg(target_os = "macos")]
+        ("clipboard-zed", "用 Zed 打开剪贴板路径"),
+    ])
+}
 
 pub(crate) fn action_label(action: &str) -> Option<&'static str> {
-    ACTIONS.iter().find_map(|&(id, label)| (id == action).then_some(label))
+    actions().find_map(|(id, label)| (id == action).then_some(label))
 }
 
-pub const PRIMARY: &str = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
-pub const SEARCH_CONTEXT: &str = "CodeActionSearch";
-pub(crate) const NUMBER_KEY_COUNT: usize = 10;
-
-#[derive(Clone, PartialEq, gpui::Action)]
-#[action(namespace = code_action, no_json)]
-pub(crate) enum SearchKey {
-    Move(isize),
-    Open,
-    OpenRow(usize),
-    Pin,
-    Minimize,
-}
-
-pub fn bind_keys(cx: &mut App) {
-    use SearchKey::*;
-    // Scope these bindings to the search input, leaving settings and IME editing alone.
-    let context = "CodeActionSearch > Input";
-    let predicate = Rc::new(KeyBindingContextPredicate::parse(context).unwrap());
-    let (modifier, pin) =
-        if cfg!(target_os = "macos") { ("cmd", "cmd-enter") } else { ("ctrl", "ctrl-enter") };
-    let numbers: [_; NUMBER_KEY_COUNT] = std::array::from_fn(|slot| {
-        KeyBinding::load(
-            &format!("{modifier}-{slot}"),
-            Box::new(OpenRow(slot)),
-            Some(predicate.clone()),
-            false,
-            None,
-            cx,
-        )
-        .expect("valid numeric search shortcut")
-    });
-    let context = Some(context);
-    cx.bind_keys(
-        [
-            KeyBinding::new("up", Move(-1), context),
-            KeyBinding::new("down", Move(1), context),
-            KeyBinding::new("pageup", Move(-10), context),
-            KeyBinding::new("pagedown", Move(10), context),
-            KeyBinding::new("enter", Open, context),
-            KeyBinding::new(pin, Pin, context),
-            KeyBinding::new("escape", Minimize, context),
-        ]
-        .into_iter()
-        .chain(numbers),
-    );
-}
-
-impl Launcher {
-    pub(crate) fn on_search_key(
-        &mut self,
-        key: &SearchKey,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.query.read(cx).is_composing() {
-            cx.propagate();
-            return;
-        }
-        let open = ItemCommand::Open(Action::Default);
-        match *key {
-            SearchKey::Move(delta) => self.select(self.selected.saturating_add_signed(delta), cx),
-            SearchKey::Open => self.item_command(self.selected, open, window, cx),
-            SearchKey::OpenRow(slot) => {
-                if let Some(index) = self.shortcut_rows().nth(slot) {
-                    self.item_command(index, open, window, cx);
-                }
-            }
-            SearchKey::Pin => self.item_command(self.selected, ItemCommand::Pin, window, cx),
-            SearchKey::Minimize => self.minimize(window, cx),
-        }
+#[test]
+fn mode_shortcuts_round_trip_through_the_saved_keys() {
+    for (key, label) in [("vscode", "vsc_action"), ("zed", "zed_action"), ("fs", "fs_action")] {
+        assert_eq!(action_label(key), Some(label));
+        assert_eq!(mode_by_key(key).map(mode_name), Some((key, label)));
     }
+    assert!(mode_by_key("toggle").is_none());
+    assert!(action_label("unknown").is_none());
 }
 
 pub struct Editor {
@@ -190,7 +120,7 @@ impl Editor {
             .border_1()
             .border_color(colors.border)
             .dropdown_menu(move |mut menu, _, _| {
-                for &(id, label) in ACTIONS {
+                for (id, label) in actions() {
                     let weak = weak.clone();
                     menu = menu.item(PopupMenuItem::new(label).checked(id == action).on_click(
                         move |_, _, cx| {
@@ -222,7 +152,7 @@ impl Editor {
                     })),
             )
             .child(div().flex_1().min_w_0().child(actions))
-            .when(matches!(shortcut.action.as_str(), "vscode" | "zed" | "fs"), |row| {
+            .when(mode_by_key(&shortcut.action).is_some(), |row| {
                 row.child(
                     Checkbox::new(("shortcut-copy", i))
                         .label("自动复制")
@@ -257,7 +187,10 @@ fn editor(launcher: &mut Launcher) -> Option<&mut Editor> {
 }
 
 fn edit_shortcut(
-    this: &mut Launcher, i: usize, cx: &mut Context<Launcher>, edit: impl FnOnce(&mut Shortcut),
+    this: &mut Launcher,
+    i: usize,
+    cx: &mut Context<Launcher>,
+    edit: impl FnOnce(&mut Shortcut),
 ) {
     if i < this.store.settings.shortcuts.len() {
         update_shortcuts(this, cx, |shortcuts| edit(&mut shortcuts[i]));

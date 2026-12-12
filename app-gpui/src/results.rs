@@ -3,18 +3,63 @@ use code_action_core::{
     history::Item,
 };
 use gpui::{
-    AnyElement, Context, FontWeight, HighlightStyle, Hsla, MouseButton, Pixels, ScrollDelta,
-    ScrollEvent, StyledText, TouchPhase, div, img, point, prelude::*, px, uniform_list,
+    AnyElement, App, Context, FontWeight, HighlightStyle, Hsla, KeyBinding,
+    KeyBindingContextPredicate, MouseButton, Pixels, ScrollDelta, ScrollEvent, ScrollStrategy,
+    StyledText, TouchPhase, Window, div, img, point, prelude::*, px, uniform_list,
 };
 use gpui_component::StyledExt as _;
 use gpui_component::menu::{ContextMenuExt as _, PopupMenuItem};
-use std::{ops::Range, path::Path};
+use std::{ops::Range, path::Path, rc::Rc};
 
-use crate::{icons::icon_bytes, ui::Palette};
-use crate::{
-    launcher::{ItemCommand, Launcher},
-    shortcuts::{NUMBER_KEY_COUNT, PRIMARY},
-};
+use crate::{actions::ItemCommand, icons::icon_bytes, launcher::Launcher, ui::Palette};
+
+const PRIMARY: &str = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
+pub const SEARCH_CONTEXT: &str = "CodeActionSearch";
+const NUMBER_KEY_COUNT: usize = 10;
+
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = code_action, no_json)]
+pub(crate) enum SearchKey {
+    Move(isize),
+    Open,
+    OpenRow(usize),
+    Pin,
+    Minimize,
+}
+
+pub fn bind_keys(cx: &mut App) {
+    use SearchKey::*;
+    // Scope these bindings to the search input, leaving settings and IME editing alone.
+    let context = format!("{SEARCH_CONTEXT} > Input");
+    let predicate = Rc::new(KeyBindingContextPredicate::parse(&context).unwrap());
+    let (modifier, pin) =
+        if cfg!(target_os = "macos") { ("cmd", "cmd-enter") } else { ("ctrl", "ctrl-enter") };
+    let numbers: [_; NUMBER_KEY_COUNT] = std::array::from_fn(|slot| {
+        KeyBinding::load(
+            &format!("{modifier}-{slot}"),
+            Box::new(OpenRow(slot)),
+            Some(predicate.clone()),
+            false,
+            None,
+            cx,
+        )
+        .expect("valid numeric search shortcut")
+    });
+    let context = Some(context.as_str());
+    cx.bind_keys(
+        [
+            KeyBinding::new("up", Move(-1), context),
+            KeyBinding::new("down", Move(1), context),
+            KeyBinding::new("pageup", Move(-10), context),
+            KeyBinding::new("pagedown", Move(10), context),
+            KeyBinding::new("enter", Open, context),
+            KeyBinding::new(pin, Pin, context),
+            KeyBinding::new("escape", Minimize, context),
+        ]
+        .into_iter()
+        .chain(numbers),
+    );
+}
 
 const ROW_HEIGHT: Pixels = px(52.);
 const LIST_PADDING: Pixels = px(8.);
@@ -46,7 +91,40 @@ fn visible_shortcut_rows(top: Pixels, height: Pixels, count: usize) -> Range<usi
 }
 
 impl Launcher {
-    pub(crate) fn shortcut_rows(&self) -> Range<usize> {
+    pub(crate) fn on_search_key(
+        &mut self,
+        key: &SearchKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.query.read(cx).is_composing() {
+            cx.propagate();
+            return;
+        }
+        let open = ItemCommand::Open(Action::Default);
+        match *key {
+            SearchKey::Move(delta) => self.select(self.selected.saturating_add_signed(delta), cx),
+            SearchKey::Open => self.item_command(self.selected, open, cx),
+            SearchKey::OpenRow(slot) => {
+                if let Some(index) = self.shortcut_rows().nth(slot) {
+                    self.item_command(index, open, cx);
+                }
+            }
+            SearchKey::Pin => self.item_command(self.selected, ItemCommand::Pin, cx),
+            SearchKey::Minimize => self.minimize(window, cx),
+        }
+    }
+
+    fn select(&mut self, index: usize, cx: &mut Context<Self>) {
+        let index = index.min(self.items.len().saturating_sub(1));
+        if self.selected != index {
+            self.selected = index;
+            self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+            cx.notify();
+        }
+    }
+
+    fn shortcut_rows(&self) -> Range<usize> {
         let scroll = self.scroll.0.borrow();
         let Some(size) = scroll.last_item_size else { return 0..0 };
         visible_shortcut_rows(-scroll.base_handle.offset().y, size.item.height, self.items.len())
@@ -197,8 +275,8 @@ impl Launcher {
                     cx.notify();
                 }
             }))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.item_command(index, ItemCommand::Open(Action::Default), window, cx);
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.item_command(index, ItemCommand::Open(Action::Default), cx);
             }))
             .child(img(item_icon(item)).size(px(34.)).flex_shrink_0())
             .child(
@@ -214,13 +292,9 @@ impl Launcher {
                             .font_weight(FontWeight::MEDIUM)
                             .child(highlight(title, terms, colors.accent)),
                     )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(12.5))
-                            .text_color(colors.muted)
-                            .child(highlight(display_path(&item.path, item.remote), terms, colors.accent)),
-                    ),
+                    .child(div().truncate().text_size(px(12.5)).text_color(colors.muted).child(
+                        highlight(display_path(&item.path, item.remote), terms, colors.accent),
+                    )),
             )
             .when_some(number, |row, number| {
                 row.child(
@@ -239,7 +313,7 @@ impl Launcher {
                         let _ = weak.update(cx, |this, cx| {
                             this.pointer_position = Some(window.mouse_position());
                             if this.items.get(index).is_some_and(|item| item.path == path) {
-                                this.item_command(index, command, window, cx);
+                                this.item_command(index, command, cx);
                             }
                         });
                     }));
@@ -300,14 +374,16 @@ fn display_path(path: &str, remote: bool) -> String {
     }
     let bytes = path.as_bytes();
     for (i, byte) in bytes.iter().enumerate() {
-        if *byte == b'%' && !bytes.get(i + 1..i + 3)
-            .is_some_and(|pair| pair.iter().all(u8::is_ascii_hexdigit))
+        if *byte == b'%'
+            && !bytes.get(i + 1..i + 3).is_some_and(|pair| pair.iter().all(u8::is_ascii_hexdigit))
         {
             return path.to_owned();
         }
     }
-    percent_encoding::percent_decode_str(path).decode_utf8()
-        .map(|value| value.into_owned()).unwrap_or_else(|_| path.to_owned())
+    percent_encoding::percent_decode_str(path)
+        .decode_utf8()
+        .map(|value| value.into_owned())
+        .unwrap_or_else(|_| path.to_owned())
 }
 
 fn query_terms(query: &str) -> Vec<String> {
@@ -337,7 +413,9 @@ fn highlight_ranges(text: &str, terms: &[String]) -> Vec<Range<usize>> {
     }
     let mut hits = Vec::new();
     for term in terms {
-        if term.is_empty() { continue; }
+        if term.is_empty() {
+            continue;
+        }
         for (pos, matched) in lower.match_indices(term) {
             let end = pos + matched.len() - 1;
             hits.push(origin[pos].start..origin[end].end);
@@ -405,8 +483,12 @@ mod tests {
     fn menus_keep_local_and_remote_actions_distinct() {
         let local = Item::new("/tmp/project".into());
         let remote = Item::new("ssh://host/project".into());
-        let labels = |item: &Item| item_menu(Mode::Vscode, item, false)
-            .into_iter().map(|(label, _)| label).collect::<Vec<_>>();
+        let labels = |item: &Item| {
+            item_menu(Mode::Vscode, item, false)
+                .into_iter()
+                .map(|(label, _)| label)
+                .collect::<Vec<_>>()
+        };
         assert!(labels(&local).contains(&"复制文件"));
         assert!(labels(&local).contains(&"打开所在目录"));
         assert!(labels(&remote).contains(&"用 Zed 打开"));
@@ -419,17 +501,22 @@ mod tests {
     fn history_removal_only_for_vscode_project_results() {
         let mut item = Item::new("/tmp/project".into());
         item.vscode_history = true;
-        let has_remove = |mode| item_menu(mode, &item, true).iter()
-            .any(|(_, cmd)| matches!(cmd, ItemCommand::RemoveHistory));
+        let has_remove = |mode| {
+            item_menu(mode, &item, true)
+                .iter()
+                .any(|(_, cmd)| matches!(cmd, ItemCommand::RemoveHistory))
+        };
         assert!(has_remove(Mode::Vscode));
         assert!(!has_remove(Mode::Fs));
-        assert!(item_menu(Mode::Vscode, &item, true).iter()
-            .any(|(label, _)| *label == "取消置顶"));
+        assert!(item_menu(Mode::Vscode, &item, true).iter().any(|(label, _)| *label == "取消置顶"));
     }
 
     #[test]
     fn remote_paths_decode_for_display_only() {
-        assert_eq!(display_path("ssh://host/a%20b/%E8%AE%BA%E6%96%87", true), "ssh://host/a b/论文");
+        assert_eq!(
+            display_path("ssh://host/a%20b/%E8%AE%BA%E6%96%87", true),
+            "ssh://host/a b/论文"
+        );
         assert_eq!(display_path("ssh://host/%FF", true), "ssh://host/%FF");
         assert_eq!(display_path("ssh://host/a%20b%Z", true), "ssh://host/a%20b%Z");
         assert_eq!(display_path("/tmp/a%20b", false), "/tmp/a%20b");
@@ -439,8 +526,8 @@ mod tests {
     fn unicode_case_highlights_keep_original_boundaries() {
         let text = "ÄPFEL İSTANBUL ÉCOLE";
         let terms = query_terms("äpfel i̇stanbul école");
-        let hits: Vec<_> = highlight_ranges(text, &terms)
-            .into_iter().map(|range| &text[range]).collect();
+        let hits: Vec<_> =
+            highlight_ranges(text, &terms).into_iter().map(|range| &text[range]).collect();
         assert_eq!(hits, ["ÄPFEL", "İSTANBUL", "ÉCOLE"]);
     }
 

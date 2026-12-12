@@ -3,8 +3,7 @@ use gpui::{
     prelude::*, px, rgb,
 };
 use gpui_component::{
-    StyledExt as _,
-    Icon,
+    Icon, StyledExt as _,
     button::{Button, ButtonVariants as _},
     input::Input,
     menu::{DropdownMenu as _, PopupMenuItem},
@@ -12,7 +11,7 @@ use gpui_component::{
 
 use crate::{
     launcher::{Launcher, MODES, mode_name},
-    shortcuts::SEARCH_CONTEXT,
+    results::SEARCH_CONTEXT,
 };
 
 #[derive(Clone, Copy)]

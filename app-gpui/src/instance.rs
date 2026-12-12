@@ -25,7 +25,11 @@ impl Instance {
     ) -> io::Result<Option<Self>> {
         let directory = config.parent().ok_or_else(|| io::Error::other("无效配置目录"))?;
         fs::create_dir_all(directory)?;
-        let lock = OpenOptions::new().read(true).write(true).create(true).truncate(false)
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
             .open(directory.join("gpui-instance.lock"))?;
         let endpoint = directory.join("gpui-instance.port");
 
@@ -40,7 +44,9 @@ impl Instance {
                     let _ = fs::remove_file(&endpoint);
                     fs::write(&endpoint, port.to_string())?;
                     let task = runtime.spawn(async move {
-                        let Ok(listener) = tokio::net::TcpListener::from_std(listener) else { return };
+                        let Ok(listener) = tokio::net::TcpListener::from_std(listener) else {
+                            return;
+                        };
                         while let Ok((_stream, _peer)) = listener.accept().await {
                             if !wake() {
                                 break;
@@ -49,14 +55,17 @@ impl Instance {
                     });
                     return Ok(Some(Self { _lock: lock, endpoint, task }));
                 }
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock
-                    || error.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
-                    if let Ok(value) = fs::read_to_string(&endpoint) {
-                        if let Ok(port) = value.trim().parse::<u16>() {
-                            let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-                            if TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_ok() {
-                                return Ok(None);
-                            }
+                Err(error)
+                    if error.kind() == io::ErrorKind::WouldBlock
+                        || error.raw_os_error() == fs2::lock_contended_error().raw_os_error() =>
+                {
+                    if let Ok(value) = fs::read_to_string(&endpoint)
+                        && let Ok(port) = value.trim().parse::<u16>()
+                    {
+                        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+                        if TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_ok()
+                        {
+                            return Ok(None);
                         }
                     }
                     thread::sleep(Duration::from_millis(80));
@@ -89,9 +98,14 @@ mod tests {
         let wake = move || sender.send(()).is_ok();
         let primary = Instance::start(&path, runtime.handle(), wake.clone()).unwrap().unwrap();
         assert!(Instance::start(&path, runtime.handle(), wake.clone()).unwrap().is_none());
-        assert!(runtime.block_on(async {
-            tokio::time::timeout(Duration::from_secs(2), receiver.recv()).await
-        }).unwrap().is_some());
+        assert!(
+            runtime
+                .block_on(async {
+                    tokio::time::timeout(Duration::from_secs(2), receiver.recv()).await
+                })
+                .unwrap()
+                .is_some()
+        );
         drop(primary);
         assert!(Instance::start(&path, runtime.handle(), wake).unwrap().is_some());
     }
