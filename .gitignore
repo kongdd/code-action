@@ -10,16 +10,15 @@ node_modules
 # *.svg
 *lock*
 
-# 前端锁文件、应用图标与前端资源需要入库。
+# 前端锁文件、应用图标和 README 截图需要入库。
 !app/package-lock.json
-!app/src-tauri/icons/*.png
-# !icon/*.svg
-
-# 仅保留 README 引用的截图。
+!assets/icons/*.png
+!assets/bundle/*.png
+!assets/screenshots/image01.png
 images/*
-!images/image01.png
 
 *es*
+!assets/bundle/android/values/
 
 # Rust 单元测试模块
 !/crates/

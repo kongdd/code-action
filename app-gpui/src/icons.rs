@@ -8,7 +8,7 @@ macro_rules! icons {
         pub(crate) fn icon_bytes(path: &str) -> Option<&'static [u8]> {
             match path {
                 $(concat!(stringify!($name), ".svg") => Some(include_bytes!(concat!(
-                    "../../app/icon/", stringify!($name), ".svg"))),)+
+                    "../../assets/icons/", stringify!($name), ".svg"))),)+
                 _ => None,
             }
         }

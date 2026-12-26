@@ -4,7 +4,7 @@ on:
   push:
     paths:
       - "app-gpui/**"
-      - "app/icon/**"
+      - "assets/**"
       - "crates/core/**"
       - "Cargo.toml"
       - "build.sh"
@@ -12,7 +12,7 @@ on:
   pull_request:
     paths:
       - "app-gpui/**"
-      - "app/icon/**"
+      - "assets/**"
       - "crates/core/**"
       - "Cargo.toml"
       - "build.sh"

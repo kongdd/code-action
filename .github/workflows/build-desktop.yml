@@ -4,12 +4,14 @@ on:
   push:
     paths:
       - "app/**"
+      - "assets/**"
       - "crates/**"
       - "Cargo.toml"
       - ".github/workflows/build-desktop.yml"
   pull_request:
     paths:
       - "app/**"
+      - "assets/**"
       - "crates/**"
       - "Cargo.toml"
       - ".github/workflows/build-desktop.yml"

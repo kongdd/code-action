@@ -19,7 +19,7 @@ const MENU: [(&str, &str, Command); 4] = [
 ];
 
 fn icon() -> Result<image::RgbaImage, String> {
-    image::load_from_memory(include_bytes!("../../app/icon/icon.png"))
+    image::load_from_memory(include_bytes!("../../assets/icons/icon.png"))
         .map(|image| image.resize_exact(32, 32, image::imageops::FilterType::Triangle).into_rgba8())
         .map_err(|error| error.to_string())
 }

@@ -3,7 +3,7 @@ Name "Code Action"
 OutFile "..\dist\code-action-gpui-windows-x64-setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\Code Action GPUI"
 RequestExecutionLevel user
-Icon "..\..\app\src-tauri\icons\icon.ico"
+Icon "..\..\assets\bundle\icon.ico"
 Page directory
 Page instfiles
 UninstPage uninstConfirm
