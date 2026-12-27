@@ -19,7 +19,7 @@ impl Default for IndexState {
     fn default() -> Self {
         Self {
             updating: false,
-            status: "选择更新目标。".into(),
+            status: "请选择更新或同步操作。".into(),
             output: VecDeque::new(),
             lock: Arc::default(),
             #[cfg(target_os = "macos")]
@@ -38,14 +38,20 @@ impl IndexState {
 }
 
 impl Launcher {
-    pub fn update_index(&mut self, target: &'static str, cx: &mut Context<Self>) {
+    pub fn update_index(&mut self, target: &'static str, label: &str, cx: &mut Context<Self>) {
         if self.index.updating {
             return;
         }
-        self.index.updating = true;
-        self.index.status = "正在更新…".into();
-        self.index.output.clear();
         let settings = self.store.settings.clone();
+        let action = if target == "local" {
+            label.to_owned()
+        } else {
+            format!("{label}（{}）", settings.nas_host)
+        };
+        self.index.updating = true;
+        self.index.status = format!("{action}：进行中…");
+        self.index.output.clear();
+        self.index.push_line(format!("[{action}]"));
         let (send, mut receive) = mpsc::unbounded_channel();
         let lock = self.index.lock.clone();
         let job = self.runtime.spawn(async move {
@@ -70,7 +76,10 @@ impl Launcher {
             let result = job.await.unwrap_or_else(|error| Err(error.to_string()));
             let _ = entity.update(cx, |this, cx| {
                 this.index.updating = false;
-                this.index.status = result.err().unwrap_or_else(|| "索引更新完成".into());
+                this.index.status = match result {
+                    Ok(()) => format!("{action}：已完成。"),
+                    Err(error) => format!("{action}失败：{error}"),
+                };
                 cx.notify();
             });
         })

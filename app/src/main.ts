@@ -22,8 +22,6 @@ interface Settings {
   mergeHistory: boolean;
   fsBinary: string;
   nasHost: string;
-  nasDatabaseDir: string;
-  fsSearchConfig: string;
   code: string;
   zed: string;
   terminal: string;
@@ -549,6 +547,8 @@ function settings(visible: boolean) {
   clearTimeout(timer);
   ++epoch;
   if (visible) {
+    const host = store.settings.nasHost;
+    element("#fs-host-hint").textContent = `NAS 主机：${host}。首次使用前请执行 fs machine add ${host}。`;
     for (const [name, value] of Object.entries(store.settings)) {
       if (name === "shortcuts" || name === "aliases") continue;
       const field = generalForm.elements.namedItem(name) as HTMLInputElement | HTMLSelectElement;
@@ -609,23 +609,22 @@ let fsUpdating = false;
 for (const button of fsUpdateButtons) {
   button.addEventListener("click", async () => {
     if (fsUpdating) return;
-    if (button.dataset.fsTarget === "nas" && !window.confirm(
-      `将使用 ${store.settings.nasDatabaseDir} 中的数据库覆盖本地 ~/.config/fs/ 中的同名文件，并将搜索配置改为 ${store.settings.fsSearchConfig}。是否继续？`,
-    )) return;
+    const target = button.dataset.fsTarget;
+    const action = target === "local" ? button.textContent : `${button.textContent}（${store.settings.nasHost}）`;
     fsUpdating = true;
     fsUpdateButtons.forEach((item) => { item.disabled = true; });
-    fsUpdateOutput.textContent = "";
-    fsUpdateStatus.textContent = "更新中…";
+    fsUpdateOutput.textContent = `[${action}]\n`;
+    fsUpdateStatus.textContent = `${action}：进行中…`;
     let unlisten: (() => void) | undefined;
     try {
       unlisten = await listen<string>("fs-update-output", (event) => {
         fsUpdateOutput.textContent += event.payload;
         fsUpdateOutput.scrollTop = fsUpdateOutput.scrollHeight;
       });
-      await invoke("update_fs_database", { target: button.dataset.fsTarget });
-      fsUpdateStatus.textContent = "更新完成。";
+      await invoke("update_fs_database", { target });
+      fsUpdateStatus.textContent = `${action}：已完成。`;
     } catch (error) {
-      fsUpdateStatus.textContent = `更新失败：${String(error)}`;
+      fsUpdateStatus.textContent = `${action}失败：${String(error)}`;
     } finally {
       unlisten?.();
       fsUpdating = false;

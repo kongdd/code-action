@@ -56,8 +56,6 @@ pub struct Settings {
     pub merge_history: bool,
     pub fs_binary: String,
     pub nas_host: String,
-    pub nas_database_dir: String,
-    pub fs_search_config: String,
     pub code: String,
     pub zed: String,
     pub terminal: String,
@@ -82,10 +80,9 @@ impl Settings {
         if host.is_empty()
             || host.starts_with('-')
             || host.chars().any(char::is_whitespace)
-            || self.nas_database_dir.trim().is_empty()
-            || self.fs_search_config.trim().is_empty()
+            || host == "local"
         {
-            return Err("NAS 主机、数据库源目录和搜索配置须有效且不能为空".into());
+            return Err("NAS 主机须为远程主机，名称不能为空、含空白字符或以 - 开头".into());
         }
         Ok(())
     }
@@ -106,8 +103,6 @@ impl Default for Settings {
             merge_history: true,
             fs_binary: if binary.is_file() { binary.to_string_lossy().into() } else { "fs".into() },
             nas_host: "nas".into(),
-            nas_database_dir: "/mnt/x/config/fs".into(),
-            fs_search_config: "/mnt/z/GitHub/kongdd/fs/config/seach_fast.toml".into(),
             code: "code".into(),
             zed: "zed".into(),
             terminal: String::new(),

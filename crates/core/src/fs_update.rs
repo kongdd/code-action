@@ -1,41 +1,65 @@
 use crate::{actions::command, store::Settings};
-use std::{fs, io, path::Path, process::Stdio};
+#[cfg(target_os = "macos")]
+use std::path::Path;
+use std::process::Stdio;
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::Command,
 };
 
-/// 更新本地或 NAS 数据库，并转发子进程的标准输出和错误输出。
+/// 更新或同步 fs 索引，并转发子进程的标准输出和错误输出。
 pub async fn update(
     settings: &Settings,
     target: &str,
     on_output: impl Fn(String),
 ) -> Result<(), String> {
     let mut fs = command(&settings.fs_binary);
-    match target {
-        "local" => run(fs.args(["updatedb", "update"]), &on_output).await,
-        "nas" => {
+    let cmd = match target {
+        "local" => fs.arg("updatedb"),
+        "nas" | "sync" => {
             settings.validate_nas()?;
-            let destination = dirs::home_dir().ok_or("无法定位主目录")?.join(".config/fs");
-            let mut ssh = command("ssh");
-            ssh.args([
-                "-o",
-                "BatchMode=yes",
-                &settings.nas_host,
-                "PATH=\"$HOME/.cargo/bin:$HOME/.local/bin:$PATH\" fs updatedb update",
-            ]);
-            run(&mut ssh, &on_output).await?;
-            let source = settings.nas_database_dir.clone();
-            tokio::task::spawn_blocking(move || {
-                copy_fs_databases(Path::new(&source), &destination)
-            })
-            .await
-            .map_err(|e| e.to_string())?
-            .map_err(|e| format!("同步 NAS 数据库失败：{e}"))?;
-            run(fs.args(["config", "set", "locate", &settings.fs_search_config]), &on_output).await
+            let action = if target == "nas" {
+                // 主机未登记时，fs updatedb HOST 可能误更新本地同名索引。
+                check_machine(settings).await?;
+                "updatedb"
+            } else {
+                "sync"
+            };
+            // 本机配置会禁用远端分派；主机名也可能与子命令重名。
+            fs.env_remove("FS_CONFIG")
+                .env_remove("NASFIND_CONFIG")
+                .args([action, "--", &settings.nas_host])
         }
-        _ => Err(format!("无效的更新目标：{target}")),
+        _ => return Err(format!("无效的更新目标：{target}")),
+    };
+    run(cmd, &on_output).await
+}
+
+async fn check_machine(settings: &Settings) -> Result<(), String> {
+    #[derive(serde::Deserialize)]
+    struct Machine {
+        host: String,
     }
+
+    let output = command(&settings.fs_binary)
+        .args(["machine", "list", "--json"])
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .await
+        .map_err(|e| format!("无法启动 fs machine list：{e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = if stderr.trim().is_empty() { output.status.to_string() } else { stderr.trim().to_owned() };
+        return Err(format!("fs machine list 失败：{detail}"));
+    }
+    let machines: Vec<Machine> = serde_json::from_slice(&output.stdout)
+        .map_err(|e| format!("无法解析 fs 主机列表：{e}"))?;
+    let host = settings.nas_host.as_str();
+    if !machines.iter().any(|machine| machine.host == host) {
+        return Err(format!("未登记 NAS 主机 {host}，请先运行 fs machine add {host}"));
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
@@ -66,7 +90,7 @@ async fn run(command: &mut Command, on_output: &impl Fn(String)) -> Result<(), S
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|e| format!("无法启动数据库更新：{e}"))?;
+        .map_err(|e| format!("无法启动 fs 命令：{e}"))?;
     let stdout = child.stdout.take().ok_or("无法读取标准输出")?;
     let stderr = child.stderr.take().ok_or("无法读取标准错误")?;
     let (status, (), ()) = tokio::try_join!(
@@ -75,7 +99,7 @@ async fn run(command: &mut Command, on_output: &impl Fn(String)) -> Result<(), S
         stream_output(stderr, on_output),
     )?;
     if !status.success() {
-        return Err(format!("数据库更新失败：{status}"));
+        return Err(format!("fs 命令执行失败：{status}"));
     }
     Ok(())
 }
@@ -101,33 +125,6 @@ async fn stream_output(
             return Ok(());
         }
     }
-}
-
-fn copy_fs_databases(source: &Path, destination: &Path) -> io::Result<()> {
-    fs::create_dir_all(destination)?;
-    let mut staged = Vec::new();
-    for entry in fs::read_dir(source)? {
-        let entry = entry?;
-        let path = entry.path();
-        if path.extension().and_then(|ext| ext.to_str()) != Some("db") {
-            continue;
-        }
-        if !path.is_file() {
-            return Err(io::Error::other(format!("不是数据库文件：{}", path.display())));
-        }
-        let mut file = tempfile::NamedTempFile::new_in(destination)?;
-        io::copy(&mut fs::File::open(&path)?, file.as_file_mut())?;
-        file.as_file().sync_all()?;
-        staged.push((file, destination.join(entry.file_name())));
-    }
-    if staged.is_empty() {
-        return Err(io::Error::new(io::ErrorKind::NotFound, "未找到 .db 文件"));
-    }
-    // 同目录替换，避免搜索进程读到只复制了一半的数据库。
-    for (file, target) in staged {
-        file.persist(target).map_err(|error| error.error)?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]

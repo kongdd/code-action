@@ -4,14 +4,13 @@ use gpui::{
     Window, div, prelude::*, px,
 };
 use gpui_component::{
-    Disableable as _, Sizable as _, StyledExt as _, WindowExt as _,
+    Disableable as _, Sizable as _, StyledExt as _,
     checkbox::Checkbox,
     input::{Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
 };
 
 use crate::{
-    index::IndexState,
     launcher::{Launcher, MODES, mode_name},
     shortcuts,
     ui::{Palette, form_row},
@@ -30,7 +29,7 @@ const TABS: [(Tab, &str); 4] = [
     (Tab::Shortcuts, "全局快捷键"),
     (Tab::Aliases, "功能别名"),
     (Tab::General, "基础设置"),
-    (Tab::Index, "更新索引"),
+    (Tab::Index, "更新与同步"),
 ];
 
 struct Field {
@@ -39,18 +38,14 @@ struct Field {
     value: fn(&mut Settings) -> &mut String,
 }
 
-const FIELDS: [Field; 8] = [
+const FIELDS: [Field; 6] = [
     Field {
         label: "VSCode 数据库",
         placeholder: "留空自动检测，支持 shared storage",
         value: |s| &mut s.database,
     },
     Field { label: "fs 可执行文件", placeholder: "fs", value: |s| &mut s.fs_binary },
-    Field { label: "NAS SSH 主机", placeholder: "nas", value: |s| &mut s.nas_host },
-    Field { label: "NAS 数据库源目录", placeholder: "", value: |s| &mut s.nas_database_dir },
-    Field {
-        label: "快速搜索配置文件", placeholder: "", value: |s| &mut s.fs_search_config
-    },
+    Field { label: "NAS 主机", placeholder: "nas", value: |s| &mut s.nas_host },
     Field { label: "VSCode 可执行文件", placeholder: "code", value: |s| &mut s.code },
     Field { label: "Zed 可执行文件", placeholder: "zed", value: |s| &mut s.zed },
     Field {
@@ -131,7 +126,7 @@ impl SettingsView {
             Tab::Shortcuts => self.shortcuts.render(launcher, colors, cx),
             Tab::Aliases => self.render_aliases(colors),
             Tab::General => self.general(colors, cx),
-            Tab::Index => render_index(&launcher.index, colors, cx),
+            Tab::Index => render_index(launcher, colors, cx),
         };
         div()
             .flex_1()
@@ -326,34 +321,11 @@ fn save_buttons(colors: Palette, cx: &mut Context<Launcher>) -> Div {
         )
 }
 
-fn confirm_nas_update(this: &Launcher, window: &mut Window, cx: &mut Context<Launcher>) {
-    let settings = &this.store.settings;
-    let detail = format!(
-        "将使用 {} 中的数据库覆盖 ~/.config/fs/ 中的同名文件，并将搜索配置改为 {}。",
-        settings.nas_database_dir, settings.fs_search_config,
-    );
-    let launcher = cx.weak_entity();
-    window.open_alert_dialog(cx, move |dialog, _, _| {
-        let launcher = launcher.clone();
-        dialog
-            .confirm()
-            .title("从 NAS 更新索引？")
-            .description(detail.clone())
-            .ok_text("确认覆盖并更新")
-            .cancel_text("取消")
-            .on_ok(move |_, _, cx| {
-                let _ = launcher.update(cx, |this, cx| {
-                    if this.settings.as_ref().is_some_and(|view| view.tab == Tab::Index) {
-                        this.update_index("nas", cx);
-                    }
-                });
-                true
-            })
-    });
-}
-
-fn render_index(index: &IndexState, colors: Palette, cx: &mut Context<Launcher>) -> Div {
-    let actions = [("local", "更新本地索引"), ("nas", "更新 NAS 索引")];
+fn render_index(launcher: &Launcher, colors: Palette, cx: &mut Context<Launcher>) -> Div {
+    let index = &launcher.index;
+    let host = &launcher.store.settings.nas_host;
+    let actions =
+        [("local", "更新本机索引"), ("nas", "更新 NAS 索引"), ("sync", "仅同步 NAS 索引")];
     div()
         .v_flex()
         .gap(px(10.))
@@ -365,15 +337,10 @@ fn render_index(index: &IndexState, colors: Palette, cx: &mut Context<Launcher>)
                 .border_color(colors.accent)
                 .text_color(colors.accent)
                 .disabled(index.updating)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    if target == "nas" {
-                        confirm_nas_update(this, window, cx);
-                    } else {
-                        this.update_index(target, cx);
-                    }
-                }))
+                .on_click(cx.listener(move |this, _, _, cx| this.update_index(target, label, cx)))
         })))
-        .child(colors.hint("NAS 更新使用基础设置中已保存的配置。"))
+        .child(colors.hint(format!("NAS 主机：{host}。首次使用前请执行 fs machine add {host}。")))
+        .child(colors.hint("更新 NAS 索引后会自动同步到本机。仅同步时不更新 NAS 索引。"))
         .child(colors.hint(index.status.clone()))
         .child(
             div()

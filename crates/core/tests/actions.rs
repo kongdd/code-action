@@ -110,27 +110,41 @@ fn default_action_prefers_remote_address_over_search_mode() {
 
 #[test]
 fn query_flags_precede_expression_and_preserve_quotes() {
-    assert_eq!(locate_args(r#"soil -i path:"A B" rain"#),
-        ["locate", "--json", "-n", "200", "-i", "--", r#"soil path:"A B" rain"#]);
-    assert!(locate_args("  -i  ").is_empty());
-    assert!(locate_args("").is_empty());
+    assert_eq!(locate_args(r#"soil -i path:"A B" -p rain"#),
+        ["locate", "--json", "-n", "200", "-p", "--", r#"soil path:"A B" rain"#]);
+    for (query, flag, value) in [
+        ("-c fs.toml soil", "-c", "fs.toml"),
+        ("--config fs.toml soil", "--config", "fs.toml"),
+        ("-m nas soil", "-m", "nas"),
+        ("soil -m local", "-m", "local"),
+        ("--machine nas soil", "--machine", "nas"),
+        ("-d github soil", "-d", "github"),
+        ("soil -d github", "-d", "github"),
+        ("--ext pdf soil", "--ext", "pdf"),
+    ] {
+        assert_eq!(locate_args(query), ["locate", "--json", "-n", "200", flag, value, "--", "soil"]);
+    }
+    for query in ["", "  -i  ", "--machine nas", "-d github", "soil -m", "soil -d -p"] {
+        assert!(locate_args(query).is_empty(), "{query}");
+    }
 }
 
-#[test]
-fn locates_files_with_the_local_index() {
-    // 依赖本机环境：存在 fs 索引时校验解析结果。
-    let mut settings = Settings::default();
-    let cargo = dirs::home_dir().unwrap_or_default().join(".cargo/bin")
-        .join(if cfg!(windows) { "fs.exe" } else { "fs" });
-    if cargo.is_file() {
-        settings.fs_binary = cargo.to_string_lossy().into_owned();
-    }
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let (_sender, receiver) = tokio::sync::oneshot::channel();
-    let result = runtime.block_on(locate(&settings, "*.pdf", Some(receiver)));
-    if let Ok(files) = result {
-        assert!(files.iter().all(|item| item.path.ends_with(".pdf")));
-    }
+#[cfg(unix)]
+#[tokio::test]
+async fn locate_reads_fs_json() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("fs");
+    std::fs::write(&script, r#"#!/bin/sh
+[ "$*" = 'locate --json -n 200 -m nas -d github -- soil' ] || exit 1
+echo '[{"path":"/repo/soil.pdf"}]'
+"#).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let settings = Settings { fs_binary: script.to_string_lossy().into_owned(), ..Settings::default() };
+    let files = locate(&settings, "-m nas soil -d github", None).await.unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, "/repo/soil.pdf");
 }
 
 #[cfg(unix)]

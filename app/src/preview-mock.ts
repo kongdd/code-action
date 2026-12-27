@@ -1,4 +1,5 @@
 // 浏览器预览用的 IPC 模拟，仅在 index.html?preview 时加载。
+import { emit } from "@tauri-apps/api/event";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 
 const items = [
@@ -15,12 +16,13 @@ const items = [
 ];
 
 mockWindows("main");
-mockIPC((cmd) => {
+mockIPC((cmd, args) => {
   if (cmd === "load_store") return {
     settings: {
       database: "",
       mergeHistory: true,
       fsBinary: "/Users/kongdd/.cargo/bin/fs",
+      nasHost: "nas",
       code: "code",
       zed: "zed",
       terminal: "",
@@ -39,6 +41,14 @@ mockIPC((cmd) => {
     preferences: { favorites: [], queries: {}, mode: "fs" },
   };
   if (cmd === "search") return items;
-  if (cmd === "plugin:event|listen") return 1;
+  if (cmd === "update_fs_database") {
+    const target = args && "target" in args ? args.target : undefined;
+    switch (target) {
+      case "local": return emit("fs-update-output", "预览：已更新本机索引。\n");
+      case "nas": return emit("fs-update-output", "预览：已更新 NAS 索引并同步到本机。\n");
+      case "sync": return emit("fs-update-output", "预览：已将 NAS 索引同步到本机。\n");
+      default: throw new Error("无效的索引操作");
+    }
+  }
   return null;
-});
+}, { shouldMockEvents: true });

@@ -52,8 +52,22 @@ pub fn command(binary: &str) -> Command {
 }
 
 fn locate_args(query: &str) -> Vec<String> {
-    let (flags, words): (Vec<_>, Vec<_>) = query.split_whitespace()
-        .partition(|word| word.starts_with('-'));
+    let mut parts = query.split_whitespace();
+    let (mut flags, mut words) = (Vec::new(), Vec::new());
+    while let Some(arg) = parts.next() {
+        match arg {
+            "-i" => {} // 新版 fs 默认忽略大小写。
+            "-c" | "--config" | "-m" | "--machine" | "-d" | "--index"
+            | "--exts" | "--ext" | "--path" | "-o" | "--offset" | "-n" | "--nlimit" => {
+                let Some(value) = parts.next().filter(|s| !s.starts_with('-')) else {
+                    return Vec::new();
+                };
+                if !matches!(arg, "-n" | "--nlimit") { flags.extend([arg, value]); }
+            }
+            _ if arg.starts_with('-') => flags.push(arg),
+            _ => words.push(arg),
+        }
+    }
     if words.is_empty() { return Vec::new(); }
     ["locate", "--json", "-n", "200"].into_iter().chain(flags)
         .chain(["--"]).map(str::to_owned).chain([words.join(" ")]).collect()

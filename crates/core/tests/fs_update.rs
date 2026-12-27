@@ -1,5 +1,7 @@
 use super::*;
 use std::cell::RefCell;
+#[cfg(unix)]
+use std::{fs, os::unix::fs::PermissionsExt};
 
 #[tokio::test]
 async fn streams_utf8_characters_split_across_reads() {
@@ -13,8 +15,6 @@ async fn streams_utf8_characters_split_across_reads() {
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn moved_index_update_preserves_paths_and_omits_unknown_target() {
-    use std::os::unix::fs::PermissionsExt;
-
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("fs");
     fs::write(&binary, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\n").unwrap();
@@ -32,23 +32,73 @@ async fn moved_index_update_preserves_paths_and_omits_unknown_target() {
     }
 }
 
-#[test]
-fn nas_database_sync_does_not_publish_until_all_files_are_staged() {
-    let source = tempfile::tempdir().unwrap();
-    let destination = tempfile::tempdir().unwrap();
-    let local = destination.path().join("index.db");
-    let invalid = source.path().join("invalid.db");
-    fs::write(&local, "old index").unwrap();
-    fs::write(source.path().join("index.db"), "new index").unwrap();
-    fs::write(source.path().join("config.toml"), "not a database").unwrap();
-    fs::create_dir(&invalid).unwrap();
+#[cfg(unix)]
+fn fake_fs(list: &str) -> (tempfile::TempDir, Settings) {
+    let dir = tempfile::tempdir().unwrap();
+    let binary = dir.path().join("fs");
+    let script = format!(r#"#!/bin/sh
+printf '%s\n' "$*" >> "$0.args"
+if [ "$*" = 'machine list --json' ]; then
+    {list}
+elif [ "$2" = -- ] && [ -n "${{FS_CONFIG-}}${{NASFIND_CONFIG-}}" ]; then
+    echo 'unexpected local config' >&2
+    exit 1
+else
+    echo stdout
+    echo stderr >&2
+fi
+"#);
+    fs::write(&binary, script).unwrap();
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
+    let settings = Settings { fs_binary: binary.to_str().unwrap().into(), ..Settings::default() };
+    (dir, settings)
+}
 
-    assert!(copy_fs_databases(source.path(), destination.path()).is_err());
-    assert_eq!(fs::read_to_string(&local).unwrap(), "old index");
-    assert_eq!(fs::read_dir(destination.path()).unwrap().count(), 1);
+#[cfg(unix)]
+#[tokio::test]
+async fn update_runs_only_the_requested_commands_and_streams_output() {
+    let (dir, mut settings) = fake_fs(r#"echo '[{"host":"nas"},{"host":"update"},{"host":"init"}]'"#);
+    let log = dir.path().join("fs.args");
+    for (target, host, expected) in [
+        ("local", "nas", "updatedb\n"),
+        ("nas", "nas", "machine list --json\nupdatedb -- nas\n"),
+        ("nas", "update", "machine list --json\nupdatedb -- update\n"),
+        ("nas", "init", "machine list --json\nupdatedb -- init\n"),
+        ("sync", "list", "sync -- list\n"),
+        ("sync", "select", "sync -- select\n"),
+    ] {
+        settings.nas_host = host.into();
+        let output = RefCell::new(String::new());
+        update(&settings, target, |chunk| output.borrow_mut().push_str(&chunk)).await.unwrap();
+        let output = output.into_inner();
+        assert!(output.contains("stdout") && output.contains("stderr"));
+        assert_eq!(fs::read_to_string(&log).unwrap(), expected);
+        fs::remove_file(&log).unwrap();
+    }
+}
 
-    fs::remove_dir(&invalid).unwrap();
-    copy_fs_databases(source.path(), destination.path()).unwrap();
-    assert_eq!(fs::read_to_string(&local).unwrap(), "new index");
-    assert_eq!(fs::read_dir(destination.path()).unwrap().count(), 1);
+#[cfg(unix)]
+#[tokio::test]
+async fn nas_update_requires_a_registered_remote_host() {
+    for (list, message) in [
+        (r#"echo '[{"host":"nas2"}]'"#, "未登记 NAS 主机 nas，请先运行 fs machine add nas"),
+        (r#"echo '[{"host":"nas"}]'; echo failed >&2; exit 1"#, "failed"),
+        ("echo invalid", "无法解析"),
+    ] {
+        let (dir, settings) = fake_fs(list);
+        let error = update(&settings, "nas", |_| {}).await.unwrap_err();
+        assert!(error.contains(message), "{error}");
+        assert_eq!(fs::read_to_string(dir.path().join("fs.args")).unwrap(), "machine list --json\n");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn local_host_is_rejected_before_running_fs() {
+    let (dir, mut settings) = fake_fs(r#"echo '[{"host":"local"}]'"#);
+    settings.nas_host = "local".into();
+    for target in ["nas", "sync"] {
+        assert!(update(&settings, target, |_| {}).await.is_err());
+    }
+    assert!(!dir.path().join("fs.args").exists());
 }
