@@ -26,6 +26,14 @@ on:
       version:
         type: string
         default: ""
+      publish:
+        type: boolean
+        default: false
+    secrets:
+      MACOS_SIGNING_P12:
+        required: false
+      MACOS_SIGNING_PASSWORD:
+        required: false
 
 permissions:
   contents: read
@@ -38,6 +46,8 @@ jobs:
         os: [macos-latest, windows-latest, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    env:
+      GPUI_CI_SMOKE_TEST: ${{ !inputs.publish }}
     defaults:
       run:
         working-directory: app-gpui
@@ -69,14 +79,38 @@ jobs:
         run: cargo test --manifest-path ../Cargo.toml -p code-action-core -p code-action-cli
       - name: Build release executable
         run: cargo build --locked --release
+      - name: Import macOS release signing identity
+        if: runner.os == 'macOS' && inputs.publish
+        shell: bash
+        env:
+          P12: ${{ secrets.MACOS_SIGNING_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${P12:?Missing MACOS_SIGNING_P12}" "${P12_PASSWORD:?Missing MACOS_SIGNING_PASSWORD}"
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(openssl rand -hex 32)
+          security create-keychain -p "$password" "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          trap 'rm -f "$RUNNER_TEMP/signing.p12"' EXIT
+          printf '%s' "$P12" | base64 -D > "$RUNNER_TEMP/signing.p12"
+          security import "$RUNNER_TEMP/signing.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
+          # The signing certificate is self-signed. Trust it only for code signing on this runner.
+          cert="$RUNNER_TEMP/signing.pem"
+          security find-certificate -c 'KongDD Code Signing' -p "$keychain" > "$cert"
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$cert"
+          fingerprint=$(openssl x509 -in "$cert" -noout -sha1 -fingerprint | cut -d= -f2 | tr -d ':')
+          echo "SIGN_IDENTITY=$fingerprint" >> "$GITHUB_ENV"
       - name: Package macOS application
         if: runner.os == 'macOS'
         shell: bash
-        run: bash packaging/package.sh macos
+        run: bash packaging/macos.sh
       - name: Package Linux application
         if: runner.os == 'Linux'
         shell: bash
-        run: bash packaging/package.sh linux
+        run: bash packaging/linux.sh
       - name: Verify local macOS build.sh install and upgrade
         if: runner.os == 'macOS'
         shell: bash
@@ -96,6 +130,11 @@ jobs:
           test ! -e "$app/Contents/Resources/acceptance-old"
           test -x "$app/Contents/MacOS/code-action-gpui"
           codesign --verify --deep --strict "$app"
+      - name: Remove macOS signing keychain
+        if: always() && runner.os == 'macOS' && inputs.publish
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          if [[ -f $keychain ]]; then security delete-keychain "$keychain"; fi
       - name: Verify Linux DEB install and uninstall
         if: runner.os == 'Linux'
         shell: bash

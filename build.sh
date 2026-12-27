@@ -13,8 +13,7 @@ app='/Applications/Code Action.app'
 stage=$(mktemp -d /Applications/.code-action.XXXXXX)
 trap 'rm -rf "$stage"' EXIT
 staged_app="$stage/Code Action.app"
-GPUI_BINARY="$target_dir/release/code-action-gpui" bash packaging/package.sh macos-app "$staged_app"
-codesign --verify --deep --strict "$staged_app"
+GPUI_BINARY="$target_dir/release/code-action-gpui" bash packaging/macos.sh "$staged_app"
 python3 - "$staged_app" "$app" <<'PY'
 import ctypes
 import os

@@ -27,6 +27,8 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       ref: ${{ steps.version.outputs.ref }}
+      # Manual runs on other branches only validate the build.
+      publish: ${{ (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/master') && 'true' || 'false' }}
     steps:
       - id: version
         env:
@@ -43,10 +45,13 @@ jobs:
     with:
       ref: ${{ needs.prepare.outputs.ref }}
       version: ${{ needs.prepare.outputs.version }}
+      publish: ${{ needs.prepare.outputs.publish == 'true' }}
+    secrets:
+      MACOS_SIGNING_P12: ${{ secrets.MACOS_SIGNING_P12 }}
+      MACOS_SIGNING_PASSWORD: ${{ secrets.MACOS_SIGNING_PASSWORD }}
   publish:
-    needs: build
-    # Branch validation never publishes a release.
-    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/master'
+    needs: [prepare, build]
+    if: needs.prepare.outputs.publish == 'true'
     permissions:
       contents: write
     runs-on: ubuntu-24.04

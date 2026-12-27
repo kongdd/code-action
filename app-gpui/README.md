@@ -30,3 +30,11 @@ cargo run --manifest-path app-gpui/Cargo.toml
 - macOS 支持剪切文件：在 Finder 中按 `⌥⌘V` 移动后，自动刷新受影响的 `fs` 索引条目。
 
 [三平台构建与测试](../.github/workflows/build-gpui.yml) 独立于 Tauri 版。Cargo.lock 不入库；CI 临时生成后以 `--locked` 完成 GPUI 测试和 release 构建，并上传原生安装包供验收（macOS DMG、Windows NSIS、Linux DEB）。验收分支已接入 GPUI Release 工作流和 MSI 构建；合并后正式发布才会切换。根目录 `bash build.sh` 构建 GPUI，macOS 原子安装到 /Applications；旧版保留 `bash build-tauri.sh`。
+
+在 `app-gpui/` 构建 release 后，从该目录运行对应的打包入口：
+
+- macOS DMG：`bash packaging/macos.sh`。本地通过 `SIGN_IDENTITY` 或 `git config codeaction.signIdentity` 指定 `KongDD Code Signing` 的指纹 `889212A448F34BC42B2424035BB9485DE4942F52`。
+- Linux DEB：`bash packaging/linux.sh`
+- Windows EXE / ZIP 和 MSI：分别运行 `packaging/windows.ps1` 和 `packaging/msi.ps1`（含静默安装与卸载检查，需设置 `RUNNER_TEMP`）。
+
+仅 CI 验收允许临时签名。正式发布前须配置 GitHub Actions Secrets：`MACOS_SIGNING_P12`（含证书和私钥的加密 `.p12` 文件，按 Base64 编码）和 `MACOS_SIGNING_PASSWORD`（导出密码）。缺少凭据或指纹不符时，发布终止。
