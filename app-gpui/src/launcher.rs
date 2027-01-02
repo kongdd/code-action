@@ -119,19 +119,14 @@ impl Launcher {
         window.on_window_should_close(cx, move |window, cx| {
             weak.update(cx, |this, cx| this.request_close(window, cx)).unwrap_or(true)
         });
-        let mut was_active = false;
-        cx.observe_window_activation(window, move |this, window, cx| {
-            let active = window.is_window_active();
-            let lost_focus = std::mem::replace(&mut was_active, active) && !active;
-            if active {
+        cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
                 this.hidden = false;
                 this.sync_cut_path(cx);
                 #[cfg(target_os = "macos")]
                 if let Some(error) = this.index.pending_cut_error.take() {
                     this.report(error, true, cx);
                 }
-            } else if lost_focus && !this.hidden && desktop::has_tray(cx) {
-                this.minimize(window, cx);
             }
         })
         .detach();

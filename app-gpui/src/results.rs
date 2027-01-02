@@ -327,6 +327,9 @@ impl Launcher {
 fn item_menu(mode: Mode, item: &Item, pinned: bool) -> Vec<(&'static str, ItemCommand)> {
     use ItemCommand::*;
     let mut items = Vec::new();
+    if !item.remote {
+        items.push(("用默认软件打开", Open(Action::System)));
+    }
     if !item.path.starts_with("ssh://") {
         items.push(("用 VSCode 打开", Open(Action::Vscode)));
     }
@@ -490,7 +493,8 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert!(labels(&local).contains(&"复制文件"));
-        assert!(labels(&local).contains(&"打开所在目录"));
+        assert_eq!(&labels(&local)[..3], &["用默认软件打开", "用 VSCode 打开", "用 Zed 打开"]);
+        assert!(!labels(&remote).contains(&"用默认软件打开"));
         assert!(labels(&remote).contains(&"用 Zed 打开"));
         assert!(!labels(&remote).contains(&"复制文件"));
         assert!(!labels(&remote).contains(&"用 VSCode 打开"));

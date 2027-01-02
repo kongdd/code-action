@@ -8,7 +8,7 @@ import vscodeIcon from "../../assets/icons/vscode.svg?url";
 import "./style.css";
 
 type Mode = "vscode" | "zed" | "fs";
-type Action = "default" | "vscode" | "zed" | "directory" | "terminal";
+type Action = "default" | "system" | "vscode" | "zed" | "directory" | "terminal";
 interface Item { title: string; path: string; remote: boolean; vscode_history: boolean }
 interface Shortcut {
   id: string;
@@ -364,6 +364,7 @@ function context(event: MouseEvent, item: Item) {
   active();
   menu.replaceChildren();
   const actions: [string, () => void][] = [];
+  if (!item.remote) actions.push(["用默认软件打开", () => void open(item, "system")]);
   if (!item.path.startsWith("ssh://")) actions.push(["用 VSCode 打开", () => void open(item, "vscode")]);
   if (!item.remote || item.path.startsWith("ssh://") || item.path.startsWith("vscode-remote://ssh-remote+")) {
     actions.push(["用 Zed 打开", () => void open(item, "zed")]);

@@ -5,7 +5,7 @@ use tokio::process::Command;
 
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Action { Default, Vscode, Zed, Directory, Terminal }
+pub enum Action { Default, System, Vscode, Zed, Directory, Terminal }
 
 pub fn clipboard_shortcut_action(id: &str) -> Option<Action> {
     match id {
@@ -463,7 +463,7 @@ pub async fn open(settings: &Settings, action: Action, target: &str) -> Result<(
     if !remote && (!Path::new(target).is_absolute() || !Path::new(target).exists()) {
         return Err("目标路径不存在或不是绝对路径".into());
     }
-    if remote && matches!(action, Action::Default | Action::Terminal | Action::Directory) {
+    if remote && matches!(action, Action::Default | Action::System | Action::Terminal | Action::Directory) {
         return Err("远程项目只能通过编辑器打开".into());
     }
     let cmd = match action {
@@ -472,7 +472,7 @@ pub async fn open(settings: &Settings, action: Action, target: &str) -> Result<(
         Action::Zed => editor(&settings.zed, target),
         #[cfg(target_os = "macos")]
         Action::Default if Path::new(target).is_dir() => return open_directory(settings, target).await,
-        Action::Default => open_path(target),
+        Action::Default | Action::System => open_path(target),
         Action::Directory | Action::Terminal => {
             let path = Path::new(target);
             let dir = if path.is_dir() { path } else { path.parent().ok_or("无法定位目录")? };
